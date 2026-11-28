@@ -190,11 +190,15 @@ struct MessageBodySection: View {
 
 /// 单封邮件卡片：可折叠。折叠时只显示头部摘要；展开时显示正文（WKWebView）与附件。
 struct MessageCard: View {
+    static let bodyInset: CGFloat = 12
+
     let message: RenderedMessage
     let account: String
     let isExpanded: Bool
     /// 未读状态来自池子，不存在卡片自己身上。
     let isUnread: Bool
+    let showsExportButton: Bool
+    let onExport: () -> Void
     let onToggle: () -> Void
 
     @Environment(\.openWindow) private var openWindow
@@ -207,7 +211,7 @@ struct MessageCard: View {
             if isExpanded {
                 Divider().padding(.horizontal, 12)
                 MessageBodySection(message: message, account: account)
-                    .padding(12)
+                    .padding(Self.bodyInset)
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
@@ -221,6 +225,32 @@ struct MessageCard: View {
 
     /// 头部：始终显示，点击切换展开/折叠。
     private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            summary
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onToggle)
+            if showsExportButton {
+                Button(action: onExport) {
+                    Image(systemName: "camera")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("长截图…")
+                .accessibilityLabel("长截图")
+            }
+        }
+        .padding(12)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("长截图…", action: onExport)
+            Button("查看原始邮件") {
+                openWindow(id: RawSourceWindow.id,
+                           value: RawSourceTarget(accountID: account, messageID: message.id))
+            }
+        }
+    }
+
+    private var summary: some View {
         HStack(alignment: .top, spacing: 10) {
             avatar
             VStack(alignment: .leading, spacing: 2) {
@@ -245,16 +275,6 @@ struct MessageCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-            }
-        }
-        .padding(12)
-        .contentShape(Rectangle())
-        .onTapGesture { onToggle() }
-        // 会话里每封信各有各的原文，所以入口挂在卡片头上——点的是哪一封就看哪一封
-        .contextMenu {
-            Button("查看原始邮件") {
-                openWindow(id: RawSourceWindow.id,
-                           value: RawSourceTarget(accountID: account, messageID: message.id))
             }
         }
     }
