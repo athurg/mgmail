@@ -27,6 +27,8 @@ struct MessageWindowView: View {
     @State private var actionError: String?
     /// 鼠标在不在这扇窗里。标题栏那排按钮据此现身/隐去。
     @State private var pointerInside = false
+    @State private var exportRequest: MailExportRequest?
+    @State private var exportBodyWidth: CGFloat = 640
     /// 开窗那一刻的显示方式。
     ///
     /// 不用 `@Setting` 跟着设置走：`target.threadID` 在会话模式下是 threadId、
@@ -53,6 +55,10 @@ struct MessageWindowView: View {
         .navigationTitle(model.subject.isEmpty ? "邮件" : model.subject)
         // 邮件还没到手时不摆按钮：那时候按下去也没有对象可操作，摆着只是幌子。
         .toolbar { if !model.messages.isEmpty { toolbarItems } }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            max(280, floor(geometry.size.width - 32))
+        } action: { exportBodyWidth = $0 }
+        .sheet(item: $exportRequest) { MailExportView(request: $0) }
         .alert("操作失败", isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(actionError ?? "") }
@@ -97,6 +103,13 @@ struct MessageWindowView: View {
     private var actionItem: some ToolbarContent {
         ToolbarItem {
             HStack(spacing: 14) {
+                if model.messages.count == 1, let message = model.messages.first {
+                    Button {
+                        export(message)
+                    } label: {
+                        Image(systemName: "camera")
+                    }.help("长截图…").accessibilityLabel("长截图")
+                }
                 Group {
                     Button { compose(.reply(all: false)) } label: {
                         Image(systemName: "arrowshape.turn.up.left")
@@ -247,12 +260,18 @@ struct MessageWindowView: View {
         .contentShape(Rectangle())
         // 和右栏卡片一样，原文入口挂在这封信自己的信头上
         .contextMenu {
+            Button("长截图…") { export(message) }
             Button("查看原始邮件") {
                 openWindow(id: RawSourceWindow.id,
                            value: RawSourceTarget(accountID: model.account ?? "",
                                                   messageID: message.id))
             }
         }
+    }
+
+    private func export(_ message: RenderedMessage) {
+        exportRequest = MailExportRequest(message: message, account: model.account ?? "",
+                                          bodyWidth: exportBodyWidth, mailStore: mailStore)
     }
 
     /// 一组悬停才现身的标题栏按钮该长什么样：裸图标、暗一号的颜色、淡入淡出。

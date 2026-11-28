@@ -16,9 +16,13 @@ struct ThreadDetailPane: View {
     var pinnedHeader = false
 
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var mailStore: MailStore
     @Environment(\.openWindow) private var openWindow
     @State private var showLabelPopover = false
     @State private var actionError: String?
+    @State private var exportRequest: MailExportRequest?
+    @State private var exportBodyWidth: CGFloat = 640
+    private let cardInset: CGFloat = 16
     /// 当前展开的邮件 id 集合（会话里其余邮件折叠）。
     @State private var expanded: Set<String> = []
     /// 上次据以计算默认展开的消息 id 集合；用于避免联网刷新后重复重置、覆盖用户手动展开。
@@ -31,6 +35,10 @@ struct ThreadDetailPane: View {
             }
             messageList
         }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            max(280, floor(geometry.size.width - 2 * (cardInset + MessageCard.bodyInset)))
+        } action: { exportBodyWidth = $0 }
+        .sheet(item: $exportRequest) { MailExportView(request: $0) }
         .alert("操作失败", isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(actionError ?? "") }
@@ -56,6 +64,12 @@ struct ThreadDetailPane: View {
     /// 裸图标加细分隔线，不用 ControlGroup 的胶囊——那圈余量在面板头里显得笨。
     private var actionButtons: some View {
         HStack(spacing: 12) {
+            if model.messages.count == 1, let message = model.messages.first {
+                Button { export(message) } label: {
+                    Image(systemName: "camera")
+                }.help("长截图…").accessibilityLabel("长截图")
+            }
+
             Button { compose(.reply(all: false)) } label: {
                 Image(systemName: "arrowshape.turn.up.left")
             }.help("回复（⌘R）").keyboardShortcut("r", modifiers: .command)
@@ -136,13 +150,20 @@ struct ThreadDetailPane: View {
                         account: model.account ?? "",
                         isExpanded: expanded.contains(message.id),
                         isUnread: model.isUnread(message.id),
+                        showsExportButton: !pinnedHeader || model.messages.count > 1,
+                        onExport: { export(message) },
                         onToggle: { toggle(message.id) }
                     )
-                    .padding(.horizontal)
+                    .padding(.horizontal, cardInset)
                 }
             }
             .padding(.bottom, 12)
         }
+    }
+
+    private func export(_ message: RenderedMessage) {
+        exportRequest = MailExportRequest(message: message, account: model.account ?? "",
+                                          bodyWidth: exportBodyWidth, mailStore: mailStore)
     }
 
     /// 开一个撰写窗口回复或转发。规则见 `MessageComposeAction`（独立窗口用的是同一套）。
