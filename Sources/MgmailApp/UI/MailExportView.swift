@@ -1,4 +1,4 @@
-import PDFKit
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -173,7 +173,8 @@ struct MailExportView: View {
     @ViewBuilder
     private var preview: some View {
         if let document {
-            MailExportPDFPreview(data: document.data, pageWidth: document.width)
+            MailExportCanvasPreview(document: document)
+                .background(TransparentCheckerboard())
                 .accessibilityLabel("邮件导出预览")
         } else if let renderError {
             VStack(spacing: 12) {
@@ -358,43 +359,140 @@ private struct ExportWindowProbe: NSViewRepresentable {
     }
 }
 
-private struct MailExportPDFPreview: NSViewRepresentable {
-    let data: Data
-    let pageWidth: CGFloat
+/// 透明底预览视图：直接用 CoreGraphics 绘制 PDF 页面，衬以柔和棋盘格底纹。
+///
+/// 不用 `PDFKit.PDFView`：它会强制给每一页铺一块纯白纸底，看不出外圈透明通道与圆角渐隐阴影。
+private struct MailExportCanvasPreview: NSViewRepresentable {
+    let document: MailExportDocument
 
-    func makeNSView(context: Context) -> MailExportPDFView {
-        let view = MailExportPDFView()
-        view.displayMode = .singlePageContinuous
-        view.displaysPageBreaks = true
-        view.pageBreakMargins = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        view.backgroundColor = .windowBackgroundColor
-        view.minScaleFactor = 0.01
-        view.maxScaleFactor = 4
-        return view
+    func makeNSView(context: Context) -> MailExportPreviewScrollView {
+        MailExportPreviewScrollView()
     }
 
-    func updateNSView(_ view: MailExportPDFView, context: Context) {
-        guard view.loadedData != data else { return }
-        view.loadedData = data
-        view.exportPageWidth = pageWidth
-        view.document = PDFDocument(data: data)
-        view.fitWidth()
-        view.goToFirstPage(nil)
+    func updateNSView(_ view: MailExportPreviewScrollView, context: Context) {
+        view.update(document: document)
     }
 }
 
-private final class MailExportPDFView: PDFView {
-    var loadedData: Data?
-    var exportPageWidth: CGFloat = 0
+/// 柔和的透明底棋盘格（自适应浅色 / 深色外观），让外圈渐隐阴影一目了然又不抢正文。
+private struct TransparentCheckerboard: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Canvas { context, size in
+            let light = colorScheme == .dark ? Color(white: 0.20) : Color(white: 0.96)
+            let dark = colorScheme == .dark ? Color(white: 0.165) : Color(white: 0.91)
+            let tile: CGFloat = 8
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(light))
+            var path = Path()
+            let cols = Int(ceil(size.width / tile))
+            let rows = Int(ceil(size.height / tile))
+            for row in 0..<rows {
+                for col in 0..<cols where (row + col).isMultiple(of: 2) {
+                    path.addRect(CGRect(x: CGFloat(col) * tile, y: CGFloat(row) * tile,
+                                        width: tile, height: tile))
+                }
+            }
+            context.fill(path, with: .color(dark))
+        }
+    }
+}
+
+private final class MailExportPreviewScrollView: NSScrollView {
+    private let canvas = MailExportPreviewCanvasView()
+    private var loadedData: Data?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        hasVerticalScroller = true
+        hasHorizontalScroller = false
+        autohidesScrollers = true
+        drawsBackground = false
+        contentView.drawsBackground = false
+        borderType = .noBorder
+        documentView = canvas
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(document: MailExportDocument) {
+        guard loadedData != document.data else { return }
+        loadedData = document.data
+        canvas.setDocument(document)
+        layoutCanvas()
+        contentView.scroll(to: .zero)
+        reflectScrolledClipView(contentView)
+    }
 
     override func layout() {
         super.layout()
-        fitWidth()
+        layoutCanvas()
     }
 
-    func fitWidth() {
-        guard exportPageWidth > 0, bounds.width > 40 else { return }
-        let fit = min(1, (bounds.width - 36) / exportPageWidth)
-        if abs(scaleFactor - fit) > 0.001 { scaleFactor = fit }
+    private func layoutCanvas() {
+        let clipSize = contentView.bounds.size
+        guard clipSize.width > 0 else { return }
+        canvas.fit(to: clipSize)
+    }
+}
+
+private final class MailExportPreviewCanvasView: NSView {
+    private var pdf: CGPDFDocument?
+    private var pageWidth: CGFloat = 0
+    private var pageHeights: [CGFloat] = []
+    private var scale: CGFloat = 1
+    private var contentOrigin: CGPoint = .zero
+    private let inset: CGFloat = 12
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { false }
+
+    func setDocument(_ document: MailExportDocument) {
+        pdf = try? document.openPDF()
+        pageWidth = document.width
+        pageHeights = document.pageHeights
+        needsDisplay = true
+    }
+
+    func fit(to viewport: CGSize) {
+        guard pageWidth > 0 else { return }
+        let availableWidth = max(40, viewport.width - inset * 2)
+        let newScale = min(1, availableWidth / pageWidth)
+        let totalHeight = pageHeights.reduce(0, +)
+        let scaledWidth = pageWidth * newScale
+        let scaledHeight = totalHeight * newScale
+        let frameWidth = max(viewport.width, scaledWidth + inset * 2)
+        let frameHeight = max(viewport.height, scaledHeight + inset * 2)
+        let originX = max(inset, floor((frameWidth - scaledWidth) / 2))
+        let originY = scaledHeight + inset * 2 < viewport.height
+            ? max(inset, floor((viewport.height - scaledHeight) / 2))
+            : inset
+
+        let newSize = CGSize(width: frameWidth, height: frameHeight)
+        if abs(scale - newScale) > 0.001 || contentOrigin != CGPoint(x: originX, y: originY) || frame.size != newSize {
+            scale = newScale
+            contentOrigin = CGPoint(x: originX, y: originY)
+            frame = NSRect(origin: .zero, size: newSize)
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let pdf, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .high
+        var top = contentOrigin.y
+        for (index, rawHeight) in pageHeights.enumerated() {
+            let scaledHeight = rawHeight * scale
+            let pageRect = CGRect(x: contentOrigin.x, y: top,
+                                  width: pageWidth * scale, height: scaledHeight)
+            if pageRect.intersects(dirtyRect), let page = pdf.page(at: index + 1) {
+                context.saveGState()
+                context.translateBy(x: pageRect.minX, y: pageRect.maxY)
+                context.scaleBy(x: scale, y: -scale)
+                context.drawPDFPage(page)
+                context.restoreGState()
+            }
+            top += scaledHeight
+        }
     }
 }
