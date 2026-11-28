@@ -70,11 +70,15 @@ final class MailExportWebRenderer: NSObject, WKNavigationDelegate {
             }
         }
 
-        // 允许远程内容时多留一点时间等懒加载图片完成下载与解码；拦截态只需等字体和内联图。
-        let waitMs = blockRemote ? 1500 : 6000
+        // 允许远程内容时多留一点时间等懒加载图片完成下载与解码；拦截态直接跳过 http(s) 图片，秒出预览。
+        // 注意：离线 WKWebView 未挂载到窗口，绝不能调用 requestAnimationFrame（不会收到 VSync 而永久挂起），
+        // 需要回流时直接读取 offsetHeight 强制同步排版。
+        let waitMs = blockRemote ? 1500 : 4000
         let dimensions = try await webView.callAsyncJavaScript("""
             const images = Array.from(document.images);
             const settleImage = (img) => {
+              const src = (img.getAttribute('src') || img.currentSrc || '').trim();
+              if (blockRemote && !/^data:/i.test(src)) return Promise.resolve();
               img.loading = 'eager';
               if (img.complete) return img.decode().catch(() => {});
               return new Promise((resolve) => {
@@ -87,14 +91,15 @@ final class MailExportWebRenderer: NSObject, WKNavigationDelegate {
               Promise.all([document.fonts.ready, ...images.map(settleImage)]),
               new Promise((resolve) => setTimeout(resolve, waitMs))
             ]);
-            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const body = document.body;
             const doc = document.documentElement;
+            void body.offsetHeight;
+            void doc.offsetHeight;
             return [
               Math.max(body.scrollWidth, doc.scrollWidth),
               Math.max(body.scrollHeight, doc.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom), 1)
             ];
-            """, arguments: ["waitMs": waitMs], in: nil, contentWorld: .defaultClient)
+            """, arguments: ["waitMs": waitMs, "blockRemote": blockRemote], in: nil, contentWorld: .defaultClient)
         guard let size = dimensions as? [Double], size.count == 2,
               size.allSatisfy({ $0.isFinite && $0 > 0 }) else { throw MailExportError.rendering }
 
@@ -169,7 +174,8 @@ struct MailExportBody {
     @MainActor
     func compose(message: RenderedMessage, options: MailExportOptions) throws -> MailExportDocument {
         let padding: CGFloat = 16
-        let margin: CGFloat = options.windowFrame ? 14 : 0
+        // 统一留出足够边距给四周高斯阴影自然衰减到完全透明（仿 macOS 窗口截图）。
+        let margin: CGFloat = 36
         let titleBar: CGFloat = options.windowFrame ? 28 : 0
         let panelWidth = width + padding * 2
         let pageWidth = panelWidth + margin * 2
@@ -212,15 +218,8 @@ struct MailExportBody {
             let bottom = pageHeight + offset - fullHeight
             let panel = CGRect(x: margin, y: bottom + margin,
                                width: panelWidth, height: fullHeight - margin * 2)
-            if options.windowFrame {
-                // 铺一层柔和浅底，保证圆角和阴影在深色聊天窗与浅色文档里都清晰、不发脏。
-                context.setFillColor(CGColor(gray: 0.955, alpha: 1))
-                context.fill(pageBox)
-                Self.drawFrame(in: context, panel: panel, titleBar: titleBar)
-            } else {
-                context.setFillColor(CGColor(gray: 1, alpha: 1))
-                context.fill(pageBox)
-            }
+            Self.drawCard(in: context, panel: panel,
+                          titleBar: options.windowFrame ? titleBar : 0)
 
             let top = index == 0 ? pageHeight - firstInset : pageHeight
             let scaledHeight = slice.height * scale
@@ -306,36 +305,57 @@ struct MailExportBody {
         return paragraph
     }
 
-    private static func drawFrame(in context: CGContext, panel: CGRect, titleBar: CGFloat) {
-        let shape = CGPath(roundedRect: panel, cornerWidth: 12, cornerHeight: 12, transform: nil)
-        for spread in stride(from: 8.0, through: 1.0, by: -1) {
-            let shadow = panel.insetBy(dx: -spread, dy: -spread).offsetBy(dx: 0, dy: -2)
-            context.setFillColor(CGColor(gray: 0, alpha: 0.025))
-            context.addPath(CGPath(roundedRect: shadow, cornerWidth: 12 + spread,
-                                   cornerHeight: 12 + spread, transform: nil))
-            context.fillPath()
-        }
+    /// 绘制圆角白底卡片与 macOS 窗口截图风格的双层渐隐阴影；`titleBar > 0` 时再叠加窗口标题栏。
+    private static func drawCard(in context: CGContext, panel: CGRect, titleBar: CGFloat) {
+        let radius: CGFloat = 12
+        let shape = CGPath(roundedRect: panel, cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+        // 外圈保持透明，用原生高斯投影画出从卡片边缘向四周逐渐透明过渡的柔和阴影：
+        // 第一层是大范围柔和落影，第二层是紧贴圆角边缘的接触影。
         context.saveGState()
-        context.addPath(shape)
-        context.clip()
+        context.setShadow(offset: CGSize(width: 0, height: -8), blur: 24,
+                          color: CGColor(gray: 0, alpha: 0.24))
         context.setFillColor(CGColor(gray: 1, alpha: 1))
-        context.fill(panel)
-        context.setFillColor(CGColor(gray: 0.94, alpha: 1))
-        context.fill(CGRect(x: panel.minX, y: panel.maxY - titleBar,
-                            width: panel.width, height: titleBar))
-        let dots = [CGColor(red: 1, green: 0.37, blue: 0.34, alpha: 1),
-                    CGColor(red: 1, green: 0.74, blue: 0.18, alpha: 1),
-                    CGColor(red: 0.17, green: 0.77, blue: 0.26, alpha: 1)]
-        for (index, color) in dots.enumerated() {
-            context.setFillColor(color)
-            context.fillEllipse(in: CGRect(x: panel.minX + 12 + CGFloat(index) * 17,
-                                           y: panel.maxY - 19, width: 10, height: 10))
-        }
+        context.addPath(shape)
+        context.fillPath()
         context.restoreGState()
-        context.setStrokeColor(CGColor(gray: 0.76, alpha: 1))
-        context.setLineWidth(0.7)
+
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4,
+                          color: CGColor(gray: 0, alpha: 0.12))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.addPath(shape)
+        context.fillPath()
+        context.restoreGState()
+
+        if titleBar > 0 {
+            context.saveGState()
+            context.addPath(shape)
+            context.clip()
+            context.setFillColor(CGColor(gray: 0.94, alpha: 1))
+            context.fill(CGRect(x: panel.minX, y: panel.maxY - titleBar,
+                                width: panel.width, height: titleBar))
+            context.setFillColor(CGColor(gray: 0, alpha: 0.08))
+            context.fill(CGRect(x: panel.minX, y: panel.maxY - titleBar,
+                                width: panel.width, height: 0.5))
+            let dots = [CGColor(red: 1, green: 0.37, blue: 0.34, alpha: 1),
+                        CGColor(red: 1, green: 0.74, blue: 0.18, alpha: 1),
+                        CGColor(red: 0.17, green: 0.77, blue: 0.26, alpha: 1)]
+            for (index, color) in dots.enumerated() {
+                context.setFillColor(color)
+                context.fillEllipse(in: CGRect(x: panel.minX + 12 + CGFloat(index) * 17,
+                                               y: panel.maxY - 19, width: 10, height: 10))
+            }
+            context.restoreGState()
+        }
+
+        // 极细半透明轮廓线，贴在纯白背景上时圆角边依然清晰。
+        context.saveGState()
+        context.setStrokeColor(CGColor(gray: 0, alpha: 0.14))
+        context.setLineWidth(0.75)
         context.addPath(shape)
         context.strokePath()
+        context.restoreGState()
     }
 }
 
