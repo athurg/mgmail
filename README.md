@@ -75,6 +75,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 - 写邮件：撰写（⌘N）、回复 / 全部回复 / 转发（⌘R、⇧⌘R、⇧⌘F）、抄送密送、附件、存草稿
 - 本地搜索（⌘F）：在已同步的邮件里按发件人 / 主题 / 摘要搜，支持 `from:` `is:unread` 这类限定词
 - 查看原始邮件：右键任意一封 → 拆好的头字段 + 一字不改的报文原文，可拷贝、存成 `.eml`
+- 长截图与导出：单封邮件预览、可选主题 / 邮件头 / 窗口轮廓及本次截图的远程图片开关，支持复制图片、导出 PNG（超长自动支持缩放或分图）与矢量 PDF
 - 新邮件通知：系统横幅 + Dock 未读角标，可按账号和邮件类别筛
 - 自动更新：从 GitHub Release 比对版本，一键下载、替换、重启；正式版 / 开发版两个渠道
 
@@ -92,7 +93,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 
 ## 自检
 
-五套自检，都独立编译即可运行：
+六套自检，都独立编译即可运行：
 
 ```bash
 Scripts/check_mime.sh       # 报文拼装
@@ -100,6 +101,7 @@ Scripts/check_mailbox.sh    # 邮箱归属判断
 Scripts/check_search.sh     # 本地搜索的解析与匹配
 Scripts/check_rawsource.sh  # 邮件原文的拆解
 Scripts/check_settings.sh   # settings.json 的读取与从 UserDefaults 搬家
+Scripts/check_export.sh     # 长截图的文件名清理、PNG 缩放与分段规划
 ```
 
 盯的都是那些**本地看着没错、事后才发现不对**的地方。

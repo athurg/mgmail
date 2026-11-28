@@ -103,13 +103,6 @@ struct MessageWindowView: View {
     private var actionItem: some ToolbarContent {
         ToolbarItem {
             HStack(spacing: 14) {
-                if model.messages.count == 1, let message = model.messages.first {
-                    Button {
-                        export(message)
-                    } label: {
-                        Image(systemName: "camera")
-                    }.help("长截图…").accessibilityLabel("长截图")
-                }
                 Group {
                     Button { compose(.reply(all: false)) } label: {
                         Image(systemName: "arrowshape.turn.up.left")
@@ -138,6 +131,14 @@ struct MessageWindowView: View {
                         Image(systemName: model.isStarred ? "star.fill" : "star")
                             .foregroundStyle(model.isStarred ? .yellow : .secondary)
                     }.help(model.isStarred ? "取消星标" : "加星标")
+
+                    if model.messages.count == 1, let message = model.messages.first {
+                        Button {
+                            export(message)
+                        } label: {
+                            Image(systemName: "camera")
+                        }.help("长截图…").accessibilityLabel("长截图")
+                    }
 
                     // 这条线属于淡入那一组：只剩常驻两个按钮时，它跟着一起收走
                     Divider().frame(height: 13)
@@ -238,6 +239,15 @@ struct MessageWindowView: View {
                     Text(message.fromEmail).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 8)
                     Text(message.dateText).foregroundStyle(.secondary)
+                    if model.messages.count > 1 {
+                        Button { export(message) } label: {
+                            Image(systemName: "camera")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("长截图…")
+                        .accessibilityLabel("长截图")
+                    }
                 }
             }
             // 收件人、抄送、密送——有内容的才有这一行，规则见 `RenderedMessage.recipientFields`。

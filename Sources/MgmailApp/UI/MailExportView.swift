@@ -6,7 +6,10 @@ struct MailExportRequest: Identifiable {
     var id: String { message.id }
     let message: RenderedMessage
     let bodyWidth: CGFloat
+    /// 初始是否拦截远程内容：严格跟随当前邮件本身的加载状态，绝不默认放开。
     let blockRemote: Bool
+    /// 正文里是否包含 http(s) 远程资源链接（有才在导出面板显示远程图片切换按钮）。
+    let hasRemoteResources: Bool
 
     @MainActor
     init(message: RenderedMessage, account: String, bodyWidth: CGFloat, mailStore: MailStore) {
@@ -14,14 +17,11 @@ struct MailExportRequest: Identifiable {
         self.bodyWidth = bodyWidth
         blockRemote = !SettingsStore.shared.current.display.loadRemoteContentByDefault
             && !mailStore.allowsRemoteContent(account: account, messageID: message.id)
+        hasRemoteResources = MailExportHTML.hasRemoteResources(message.bodyHTML)
     }
 
     var filename: String {
-        let title = message.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = title.components(separatedBy: CharacterSet.controlCharacters
-            .union(CharacterSet(charactersIn: "/:")))
-        let cleaned = String(parts.joined(separator: "-").prefix(80))
-        return cleaned.isEmpty || cleaned.hasPrefix(".") ? "邮件长截图" : cleaned
+        MailExportNaming.filename(for: message.subject)
     }
 }
 
@@ -30,6 +30,8 @@ struct MailExportView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var options = MailExportOptions()
+    /// 本次导出预览是否加载远程图片，初始与邮件本身状态保持一致。
+    @State private var loadRemoteImages: Bool
     @State private var bodyPDF: MailExportBody?
     @State private var document: MailExportDocument?
     @State private var renderError: String?
@@ -38,11 +40,28 @@ struct MailExportView: View {
     @State private var busy = false
     @State private var retry = 0
     @State private var choosePNGSize = false
+    @State private var actionTask: Task<Void, Never>?
+    /// 弱引用当前导出 sheet 对应的 NSWindow，让保存面板稳稳挂在它上面，同时避免强引用泄漏窗口。
+    @State private var hostWindowBox = WeakWindowBox()
+
+    init(request: MailExportRequest) {
+        self.request = request
+        _loadRemoteImages = State(initialValue: !request.blockRemote)
+    }
 
     private enum Format {
         case pdf, png, splitPNG
 
         var type: UTType { self == .pdf ? .pdf : .png }
+    }
+
+    private struct RenderKey: Equatable {
+        let retry: Int
+        let loadRemoteImages: Bool
+    }
+
+    private var renderKey: RenderKey {
+        RenderKey(retry: retry, loadRemoteImages: loadRemoteImages)
     }
 
     var body: some View {
@@ -67,6 +86,26 @@ struct MailExportView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if request.hasRemoteResources {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                status = nil
+                                loadRemoteImages.toggle()
+                            } label: {
+                                Label(loadRemoteImages ? "隐藏远程图片" : "加载远程图片",
+                                      systemImage: loadRemoteImages ? "eye.slash" : "photo")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.small)
+                            Text(loadRemoteImages
+                                 ? "当前预览已加载远程图片（仅作用于本次截图）。"
+                                 : "已拦截远程图片以保护隐私，点此仅在本次截图中加载。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer()
                     if let document, document.pageHeights.count > 1 {
                         Text("这封邮件较长，PDF 将按预览导出为 \(document.pageHeights.count) 页。")
@@ -78,12 +117,14 @@ struct MailExportView: View {
                 .toggleStyle(.checkbox)
                 .disabled(busy)
                 .padding(16)
-                .frame(width: 178)
+                .frame(width: 196)
             }
 
             Divider()
             HStack(spacing: 10) {
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("关闭") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(busy)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
@@ -108,12 +149,17 @@ struct MailExportView: View {
                 Text("缩小会保留完整正文。分图会保留原有清晰度。")
             }
         }
-        .frame(idealWidth: 810, idealHeight: 590)
-        .frame(minWidth: 650, minHeight: 480)
-        .task(id: retry) { await render() }
+        .background(ExportWindowProbe(box: hostWindowBox))
+        .frame(idealWidth: 830, idealHeight: 590)
+        .frame(minWidth: 670, minHeight: 480)
+        .task(id: renderKey) { await render() }
         .onChange(of: options) { _, _ in
             status = nil
             compose()
+        }
+        .onDisappear {
+            actionTask?.cancel()
+            actionTask = nil
         }
         .alert("导出失败", isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } }
@@ -143,10 +189,13 @@ struct MailExportView: View {
     private func render() async {
         renderError = nil
         bodyPDF = nil
+        document = nil
         let renderer = MailExportWebRenderer(width: request.bodyWidth)
         do {
-            bodyPDF = try await renderer.render(html: request.message.bodyHTML, blockRemote: request.blockRemote)
+            let rendered = try await renderer.render(html: request.message.bodyHTML,
+                                                     blockRemote: !loadRemoteImages)
             try Task.checkCancellation()
+            bodyPDF = rendered
             compose()
         } catch {
             guard !Task.isCancelled else { return }
@@ -168,7 +217,10 @@ struct MailExportView: View {
     private func copyImage() {
         guard let document else { return }
         perform {
-            let png = try await Task.detached(priority: .userInitiated) { try document.png() }.value
+            let png = try await Task.detached(priority: .userInitiated) {
+                try autoreleasepool { try document.png() }
+            }.value
+            try Task.checkCancellation()
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.setData(png, forType: .png) else {
                 throw MailExportError.imageEncoding
@@ -192,6 +244,7 @@ struct MailExportView: View {
                 let count = try await Task.detached(priority: .userInitiated) {
                     try Self.savePNGSections(document, to: parent, filename: filename)
                 }.value
+                try Task.checkCancellation()
                 status = "已导出 \(count) 张图片"
                 return
             }
@@ -202,29 +255,47 @@ struct MailExportView: View {
             panel.canCreateDirectories = true
             guard await present(panel) == .OK, let url = panel.url else { return }
             try await Task.detached(priority: .userInitiated) {
-                let data = format == .pdf ? document.data : try document.png()
+                let data: Data = try autoreleasepool {
+                    format == .pdf ? document.data : try document.png()
+                }
+                try Task.checkCancellation()
                 try data.write(to: url, options: .atomic)
             }.value
+            try Task.checkCancellation()
             status = format == .pdf ? "已导出 PDF" : "已导出 PNG"
         }
     }
 
     private func present(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
-        guard let host = NSApp.keyWindow, host.isSheet, host.attachedSheet == nil else {
-            return await panel.present()
+        if let host = hostWindowBox.window, host.isVisible, host.attachedSheet == nil {
+            return await withCheckedContinuation { continuation in
+                panel.beginSheetModal(for: host) { continuation.resume(returning: $0) }
+            }
         }
-        return await withCheckedContinuation { continuation in
-            panel.beginSheetModal(for: host) { continuation.resume(returning: $0) }
+        if let host = NSApp.keyWindow, host.isSheet, host.attachedSheet == nil {
+            return await withCheckedContinuation { continuation in
+                panel.beginSheetModal(for: host) { continuation.resume(returning: $0) }
+            }
         }
+        return await panel.present()
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        actionTask?.cancel()
         busy = true
         status = nil
-        Task {
-            defer { busy = false }
-            do { try await action() }
-            catch { actionError = error.localizedDescription }
+        actionTask = Task {
+            defer {
+                busy = false
+                actionTask = nil
+            }
+            do {
+                try await action()
+            } catch is CancellationError {
+                // 视图已关闭或任务被取消，不弹错误框
+            } catch {
+                actionError = error.localizedDescription
+            }
         }
     }
 
@@ -236,12 +307,16 @@ struct MailExportView: View {
         defer { try? manager.removeItem(at: temporary) }
         let staged = temporary.appendingPathComponent("PNG", isDirectory: true)
         try manager.createDirectory(at: staged, withIntermediateDirectories: false)
+        let pdf = try document.openPDF()
         let sections = document.pngSections
         let digits = max(2, String(sections.count).count)
         for (index, section) in sections.enumerated() {
-            let number = String(format: "%0*d", digits, index + 1)
-            let url = staged.appendingPathComponent("\(filename)-\(number).png")
-            try document.png(section: section).write(to: url)
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let number = String(format: "%0*d", digits, index + 1)
+                let url = staged.appendingPathComponent("\(filename)-\(number).png")
+                try document.png(section: section, using: pdf).write(to: url)
+            }
         }
         let stem = "\(filename)（长截图）"
         var destination = parent.appendingPathComponent(stem, isDirectory: true)
@@ -252,6 +327,34 @@ struct MailExportView: View {
         }
         try manager.moveItem(at: staged, to: destination)
         return sections.count
+    }
+}
+
+private final class WeakWindowBox {
+    weak var window: NSWindow?
+}
+
+/// 捕获当前视图所在的 NSWindow（弱引用），供导出保存面板精准挂载到本 sheet 上。
+private struct ExportWindowProbe: NSViewRepresentable {
+    let box: WeakWindowBox
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onWindowChange = { [box] in box.window = $0 }
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        box.window = nsView.window
+    }
+
+    final class ProbeView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
     }
 }
 

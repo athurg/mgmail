@@ -291,6 +291,18 @@ struct MessageWebView: NSViewRepresentable {
             }
         }
 
+        /// 共用的正文基础排版样式。
+        private static let baseStyles = """
+        html,body{margin:0;padding:0;background:transparent;}
+        body{font-family:-apple-system,'PingFang SC',system-ui,sans-serif;font-size:14px;
+             line-height:1.5;word-wrap:break-word;overflow-wrap:break-word;}
+        img{max-width:100%;height:auto;}
+        a{color:#0a84ff;}
+        blockquote{border-left:3px solid #ccc;margin:0;padding-left:12px;color:#666;}
+        pre{white-space:pre-wrap;word-wrap:break-word;}
+        table{max-width:100%;}
+        """
+
         /// 包一层基础样式，保证中文字体与自适应宽度。
         static func wrap(_ body: String) -> String {
             """
@@ -298,14 +310,8 @@ struct MessageWebView: NSViewRepresentable {
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
             :root { color-scheme: light dark; }
-            html,body{margin:0;padding:0;background:transparent;}
-            body{font-family:-apple-system,'PingFang SC',system-ui,sans-serif;font-size:14px;
-                 line-height:1.5;color:canvastext;word-wrap:break-word;overflow-wrap:break-word;}
-            img{max-width:100%;height:auto;}
-            a{color:#0a84ff;}
-            blockquote{border-left:3px solid #ccc;margin:0;padding-left:12px;color:#666;}
-            pre{white-space:pre-wrap;word-wrap:break-word;}
-            table{max-width:100%;}
+            \(baseStyles)
+            body{color:canvastext;}
             </style></head><body>\(body)
             <script>
             (function () {
@@ -332,6 +338,20 @@ struct MessageWebView: NSViewRepresentable {
             })();
             </script>
             </body></html>
+            """
+        }
+
+        /// 专供长截图离线渲染的包装：固定浅色配色，避免系统深色模式下邮件自带的
+        /// `@media (prefers-color-scheme: dark)` 导致白底浅字；同时省去高度监听脚本。
+        static func wrapForExport(_ body: String) -> String {
+            """
+            <!doctype html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+            :root { color-scheme: light; }
+            \(baseStyles)
+            body{color:#1d1d1f;}
+            </style></head><body>\(body)</body></html>
             """
         }
     }

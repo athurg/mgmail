@@ -158,7 +158,7 @@ struct MessageBodySection: View {
     private var showsRemoteBanner: Bool {
         // 仅在实际处于阻止状态、且正文含 http(s) 资源引用时，提示可加载远程内容。
         guard !remoteEnabled else { return false }
-        return message.bodyHTML.contains("http://") || message.bodyHTML.contains("https://")
+        return MailExportHTML.hasRemoteResources(message.bodyHTML)
     }
 
     private var remoteBanner: some View {
@@ -224,9 +224,15 @@ struct MessageCard: View {
     }
 
     /// 头部：始终显示，点击切换展开/折叠。
+    ///
+    /// 内边距包在 `summary` 身上而不是外层，避免卡片头四周 12pt 变成点不动的死区；
+    /// 相机按钮独立占右侧，点击它不会顺带把卡片折起来。
     private var header: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 0) {
             summary
+                .padding(.vertical, 12)
+                .padding(.leading, 12)
+                .padding(.trailing, showsExportButton ? 6 : 12)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onToggle)
             if showsExportButton {
@@ -235,11 +241,12 @@ struct MessageCard: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .padding(.top, 12)
+                .padding(.trailing, 12)
                 .help("长截图…")
                 .accessibilityLabel("长截图")
             }
         }
-        .padding(12)
         .contentShape(Rectangle())
         .contextMenu {
             Button("长截图…", action: onExport)
