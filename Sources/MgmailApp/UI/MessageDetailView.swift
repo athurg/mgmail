@@ -39,6 +39,7 @@ struct MessageDetailView: View {
                 StackedSelectionView(
                     infos: appState.selectedInfos,
                     total: appState.selectedThreads.count,
+                    selection: Array(appState.selectedThreads),
                     isLeaving: !isMultiSelection,
                     onLeaveFinished: { if !isMultiSelection { stackVisible = false } }
                 )
@@ -178,13 +179,7 @@ struct MessageBodySection: View {
     }
 
     private var attachmentsView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("附件（\(message.attachments.count)）").font(.caption).foregroundStyle(.secondary)
-            ForEach(message.attachments) { att in
-                AttachmentChip(attachment: att, account: account)
-            }
-        }
-        .padding(.top, 4)
+        AttachmentList(attachments: message.attachments, account: account)
     }
 }
 
@@ -321,63 +316,5 @@ struct MessageCard: View {
             .frame(width: 32, height: 32)
             .overlay(Text(String(message.fromName.first ?? "?").uppercased())
                 .font(.system(size: 14, weight: .bold)).foregroundStyle(.white))
-    }
-}
-
-/// 单个附件行：点击下载到用户选择的位置。
-struct AttachmentChip: View {
-    let attachment: Attachment
-    let account: String
-    @State private var isDownloading = false
-    @State private var errorText: String?
-
-    var body: some View {
-        Button {
-            download()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "doc")
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(attachment.filename).lineLimit(1)
-                    Text(attachment.sizeText).font(.caption2).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if isDownloading {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.down.circle")
-                }
-            }
-            .padding(8)
-            .frame(maxWidth: 320, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
-        }
-        .buttonStyle(.plain)
-        .help(errorText ?? "点击下载")
-    }
-
-    private func download() {
-        guard !isDownloading else { return }
-        // 用系统保存面板让用户确认位置（即用户对下载的显式确认）
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = attachment.filename
-        panel.canCreateDirectories = true
-        Task {
-            // 挂在当前窗口上当 sheet，不独立弹：窗口在副屏上时独立弹的面板会落到另一块屏，
-            // 看起来就是点了没反应
-            guard await panel.present() == .OK, let url = panel.url else { return }
-            isDownloading = true
-            errorText = nil
-            do {
-                let data = try await GmailAPI(account: account)
-                    .getAttachment(messageID: attachment.messageID, attachmentId: attachment.attachmentId)
-                // 写盘挪出主线程：几十 MB 的附件在主线程上写，界面会整个僵住
-                try await Task.detached { try data.write(to: url) }.value
-                isDownloading = false
-            } catch {
-                errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                isDownloading = false
-            }
-        }
     }
 }
