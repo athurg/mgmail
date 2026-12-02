@@ -9,6 +9,8 @@ import AppKit
 struct StackedSelectionView: View {
     let infos: [SelectedThreadInfo]
     let total: Int
+    /// 选中的全部邮件（`infos` 只是画卡片用的前几封），下载全部附件要用。
+    let selection: [SelectedThread]
     /// 正在退场：卡片各自飞回列表，飞完回调 `onLeaveFinished` 通知外面撤掉本视图。
     let isLeaving: Bool
     let onLeaveFinished: () -> Void
@@ -63,6 +65,8 @@ struct StackedSelectionView: View {
                 .contentTransition(.numericText())
             Text("在中栏工具栏或右键菜单进行批量操作")
                 .font(.caption).foregroundStyle(.secondary)
+            SelectionAttachmentsButton(selection: selection)
+                .padding(.top, 8)
         }
         .opacity(isLeaving ? 0 : 1)
         .animation(Self.land, value: shownTotal)
