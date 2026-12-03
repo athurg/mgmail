@@ -14,7 +14,14 @@ struct PooledMessage: Codable, Identifiable, Hashable {
     var subject: String
     var snippet: String
     var date: Date?
+    /// 有没有附件。以 Gmail 服务器端的 `has:attachment` 为准，见 `attachmentChecked`。
     var hasAttachment: Bool
+    /// `hasAttachment` 是不是已经跟服务器核对过。
+    ///
+    /// 池子用 `format=metadata` 取信头，只有信头没有 MIME 结构，取回来的时候根本看不出
+    /// 有没有附件。所以新进池的邮件一律先记作「没核对」，同步时再用一次
+    /// `has:attachment` 搜索统一认领，见 `MailStore.resolveAttachments`。
+    var attachmentChecked = false
     var labelIds: [String]
 
     /// 折叠好的可搜文本。**不进磁盘**：它是那几个字段的纯函数，读盘时现算一次，
@@ -55,6 +62,9 @@ struct PooledMessage: Codable, Identifiable, Hashable {
         snippet = try c.decodeIfPresent(String.self, forKey: .snippet) ?? ""
         date = try c.decodeIfPresent(Date.self, forKey: .date)
         hasAttachment = try c.decodeIfPresent(Bool.self, forKey: .hasAttachment) ?? false
+        // 旧池子里没有这个键：那时的 hasAttachment 是从信头里猜的（几乎全是 false），
+        // 当作没核对过，下次同步统一重认一遍
+        attachmentChecked = try c.decodeIfPresent(Bool.self, forKey: .attachmentChecked) ?? false
         labelIds = try c.decodeIfPresent([String].self, forKey: .labelIds) ?? []
         searchText = SearchableText(from: from, fromEmail: fromEmail,
                                     subject: subject, snippet: snippet)
@@ -74,11 +84,12 @@ struct PooledMessage: Codable, Identifiable, Hashable {
         try c.encode(snippet, forKey: .snippet)
         try c.encodeIfPresent(date, forKey: .date)
         try c.encode(hasAttachment, forKey: .hasAttachment)
+        try c.encode(attachmentChecked, forKey: .attachmentChecked)
         try c.encode(labelIds, forKey: .labelIds)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, threadId, from, fromEmail, subject, snippet, date, hasAttachment, labelIds
+        case id, threadId, from, fromEmail, subject, snippet, date, hasAttachment, attachmentChecked, labelIds
     }
 
     /// 参与匹配的东西。搜索本身不认识 `PooledMessage`，见 `MailSearch.swift`。
@@ -349,6 +360,7 @@ final class MailStore: ObservableObject {
         await resolvePending(account: account)
         await backfill(account: account, scope: nil)
         await auditInbox(account: account)
+        await resolveAttachments(account: account)
         persist(account)
         // 正文预取排在最后，也只排在最后：它是「打开时不用等」的提前量，
         // 位点、欠账、对账这些关乎邮件会不会丢的事一件都不该等它。
@@ -543,6 +555,85 @@ final class MailStore: ObservableObject {
         await resolvePending(account: account)
     }
 
+    // MARK: - 附件标记
+
+    /// 一次核对最多翻几页（每页 500 个 id）。翻不完的下一轮接着来，见 `resolveAttachments`。
+    private static let attachmentPageLimit = 10
+    /// 某一轮核对一封都没认下来时，隔多久再试。不设的话同步每分钟一次，就是每分钟白搜十页。
+    private static let attachmentRetryInterval: TimeInterval = 3600
+    /// 各账号下次允许核对附件的时间（只在内存里，重启就重新试）。
+    private var attachmentRetryAt: [String: Date] = [:]
+
+    /// 把还没核对过附件的邮件，拿 Gmail 的 `has:attachment` 搜索统一认一遍。
+    ///
+    /// 不在取信头时判断：`format=metadata` 不带 MIME 结构，看不出来；改用 `format=full`
+    /// 又等于把每封正文都下一遍。用服务器端搜索还有一个好处——列表上的回形针、
+    /// 本地的 `has:attachment` 搜索，跟 Gmail 网页版的口径完全一致。
+    ///
+    /// 搜索只回 id，一页 500 个，几 KB。平时每轮同步只有刚到的几封没核对，
+    /// 时间窗口也就前后几天，一页就够；只有旧池子第一次升级时要把整个回溯范围翻一遍。
+    private func resolveAttachments(account: String) async {
+        guard let pool = pools[account] else { return }
+        let unchecked = pool.messages.values.filter { !$0.attachmentChecked }
+        guard !unchecked.isEmpty else { return }
+        if let next = attachmentRetryAt[account], Date() < next { return }
+
+        // 用这批邮件的时间范围收窄搜索。前后各放一天的余量，免得卡在边界上漏掉
+        var query = "has:attachment"
+        // internalDate 实际上总是有的；真碰上没有的，也不该让它把搜索放宽到整个邮箱
+        let dates = unchecked.compactMap(\.date)
+        if let lo = dates.min(), let hi = dates.max() {
+            let day: TimeInterval = 86400
+            query += " after:\(Int((lo.timeIntervalSince1970 - day).rounded(.down)))"
+            query += " before:\(Int((hi.timeIntervalSince1970 + day).rounded(.up)))"
+        }
+
+        let api = GmailAPI(account: account)
+        var found: [String] = []
+        var pageToken: String?
+        var complete = false
+        for _ in 0 ..< Self.attachmentPageLimit {
+            // 垃圾邮件、废纸篓也在池子里，得一起搜
+            guard let list = try? await api.listMessages(labelId: nil, query: query, pageToken: pageToken,
+                                                         maxResults: 500, includeSpamTrash: true) else {
+                return // 这轮没搜成就什么都不改，下一轮再来
+            }
+            found += (list.messages ?? []).map(\.id)
+            pageToken = list.nextPageToken
+            if pageToken == nil {
+                complete = true
+                break
+            }
+        }
+
+        let withAttachment = Set(found)
+        // 搜索结果从新到旧排。没翻完的时候，只有不早于已翻到的最旧那封的邮件才算核对过，
+        // 更早的留着下一轮再认——不能因为「这几页里没有」就记成没附件
+        var boundary: Date?
+        if !complete {
+            boundary = found.compactMap { pools[account]?.messages[$0]?.date }.min()
+            guard boundary != nil else {
+                attachmentRetryAt[account] = Date().addingTimeInterval(Self.attachmentRetryInterval)
+                return
+            }
+        }
+
+        var changed = false
+        for message in unchecked {
+            if let boundary {
+                guard let date = message.date, date >= boundary else { continue }
+            }
+            pools[account]?.messages[message.id]?.hasAttachment = withAttachment.contains(message.id)
+            pools[account]?.messages[message.id]?.attachmentChecked = true
+            changed = true
+        }
+        if changed {
+            bump()
+        } else {
+            attachmentRetryAt[account] = Date().addingTimeInterval(Self.attachmentRetryInterval)
+        }
+    }
+
     private func markAudited(_ account: String) {
         guard var pool = pools[account] else { return }
         pool.markAudited()
@@ -701,7 +792,13 @@ final class MailStore: ObservableObject {
     private func merge(_ fresh: [PooledMessage], into account: String) {
         guard !fresh.isEmpty else { return }
         var pool = pools[account] ?? AccountPool()
-        for message in fresh {
+        for var message in fresh {
+            // 重取信头（补账、纠标签）拿回来的是「没核对」的新副本。附件跟着邮件一辈子
+            // 不变，核对过的结论直接带过去，不必为此再搜一次
+            if let old = pool.messages[message.id], old.attachmentChecked {
+                message.hasAttachment = old.hasAttachment
+                message.attachmentChecked = true
+            }
             pool.messages[message.id] = message
         }
         pool.refreshOldest()
