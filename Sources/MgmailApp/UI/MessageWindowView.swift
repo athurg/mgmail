@@ -29,6 +29,7 @@ struct MessageWindowView: View {
     @State private var pointerInside = false
     @State private var exportRequest: MailExportRequest?
     @State private var exportBodyWidth: CGFloat = 640
+    @State private var translatedSubjects = MessageSubjectTranslations.defaultValue
     /// 开窗那一刻的显示方式。
     ///
     /// 不用 `@Setting` 跟着设置走：`target.threadID` 在会话模式下是 threadId、
@@ -52,7 +53,8 @@ struct MessageWindowView: View {
         // 探针要盖到标题栏那条上去，所以得越过安全区，理由见 WindowHoverReporter
         .background(WindowHoverReporter(inside: $pointerInside).ignoresSafeArea())
         // 标题栏是隐藏的，看不见这个标题；但「窗口」菜单和 Mission Control 里认它。
-        .navigationTitle(model.subject.isEmpty ? "邮件" : model.subject)
+        .navigationTitle(displayedSubject.isEmpty ? "邮件" : displayedSubject)
+        .onPreferenceChange(MessageSubjectTranslations.self) { translatedSubjects = $0 }
         // 邮件还没到手时不摆按钮：那时候按下去也没有对象可操作，摆着只是幌子。
         .toolbar { if !model.messages.isEmpty { toolbarItems } }
         .onGeometryChange(for: CGFloat.self) { geometry in
@@ -66,6 +68,10 @@ struct MessageWindowView: View {
         // 一起复用，只把窗口值换掉——不带 id 的 .task 那时不会重跑，新窗口里显示的
         // 就还是上一封邮件。
         .task(id: target) { await load() }
+    }
+
+    private var displayedSubject: String {
+        MessageSubjectTranslations.displayedSubject(for: model, translations: translatedSubjects)
     }
 
     /// 标题栏右侧的按钮。
@@ -203,7 +209,7 @@ struct MessageWindowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 // 主题贴着安全区顶上排。工具栏那条高度是系统留的，内容本来就从它下面开始，
                 // 这里不用再往下推，也不用给左边的三个圆点让位。
-                Text(model.subject)
+                Text(verbatim: displayedSubject)
                     .font(.headline)
                     .lineLimit(2)
                     .textSelection(.enabled)
@@ -217,7 +223,7 @@ struct MessageWindowView: View {
                         Divider().padding(.top, 12)
                     }
                     sender(message)
-                    MessageBodySection(message: message, account: model.account ?? "")
+                    MessageBodySection(message: message, account: model.account ?? "", threadSubject: model.subject)
                         .padding(.horizontal, 16)
                 }
             }

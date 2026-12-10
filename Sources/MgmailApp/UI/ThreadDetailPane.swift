@@ -22,6 +22,7 @@ struct ThreadDetailPane: View {
     @State private var actionError: String?
     @State private var exportRequest: MailExportRequest?
     @State private var exportBodyWidth: CGFloat = 640
+    @State private var translatedSubjects = MessageSubjectTranslations.defaultValue
     private let cardInset: CGFloat = 16
     /// 当前展开的邮件 id 集合（会话里其余邮件折叠）。
     @State private var expanded: Set<String> = []
@@ -44,12 +45,17 @@ struct ThreadDetailPane: View {
         )) { Button("好", role: .cancel) {} } message: { Text(actionError ?? "") }
         // 会话换了、或者同步给这串会话添了新回复，都在这儿重新定默认展开。
         .onChange(of: model.messages.map(\.id), initial: true) { _, _ in applyDefaultExpansion() }
+        .onPreferenceChange(MessageSubjectTranslations.self) { translatedSubjects = $0 }
+    }
+
+    private var displayedSubject: String {
+        MessageSubjectTranslations.displayedSubject(for: model, translations: translatedSubjects)
     }
 
     /// 面板头：主题在左，操作按钮在右，不随正文滚动。
     private var panelHeader: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(model.subject)
+            Text(verbatim: displayedSubject)
                 .font(.headline)
                 .lineLimit(2)
                 .textSelection(.enabled)
@@ -137,7 +143,7 @@ struct ThreadDetailPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 // 面板头已经写了主题的，正文里不再重复一遍
                 if !pinnedHeader {
-                    Text(model.subject)
+                    Text(verbatim: displayedSubject)
                         .font(.title2).bold()
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,6 +154,7 @@ struct ThreadDetailPane: View {
                     MessageCard(
                         message: message,
                         account: model.account ?? "",
+                        threadSubject: model.subject,
                         isExpanded: expanded.contains(message.id),
                         isUnread: model.isUnread(message.id),
                         showsExportButton: !pinnedHeader || model.messages.count > 1,
