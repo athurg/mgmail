@@ -116,6 +116,7 @@ struct MessageDetailView: View {
 struct MessageBodySection: View {
     let message: RenderedMessage
     let account: String
+    let threadSubject: String
 
     @EnvironmentObject private var mailStore: MailStore
     @State private var webHeight: CGFloat
@@ -126,9 +127,10 @@ struct MessageBodySection: View {
     /// 全局设置：是否默认加载远程内容。默认关闭。
     @Setting(\.display.loadRemoteContentByDefault) private var loadRemoteByDefault
 
-    init(message: RenderedMessage, account: String) {
+    init(message: RenderedMessage, account: String, threadSubject: String) {
         self.message = message
         self.account = account
+        self.threadSubject = threadSubject
         // 用上次量到的高度起步，正文一出现就是对的尺寸，不会先塌成一条再撑开
         _webHeight = State(initialValue: MessageBodyLayout.height(for: message.id))
     }
@@ -144,16 +146,49 @@ struct MessageBodySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if showsRemoteBanner {
-                remoteBanner
+            if #available(macOS 15, *) {
+                MessageTranslationView(subject: message.subject,
+                                       hasBody: message.bodyHTML != RenderedMessage.emptyBodyHTML) {
+                    reader, translation, translatedSubject in
+                    if message.subject != threadSubject, let translatedSubject {
+                        Text(verbatim: translatedSubject)
+                            .font(.subheadline.weight(.semibold))
+                            .textSelection(.enabled)
+                    }
+                    originalBody(textReader: reader, translation: translation)
+                        .preference(key: MessageSubjectTranslations.self,
+                                    value: subjectPreference(translatedSubject))
+                }
+                .id(BodyIdentity(account: account, messageID: message.id))
+            } else {
+                originalBody()
             }
-            MessageWebView(html: message.bodyHTML, blockRemote: !remoteEnabled,
-                           messageID: message.id, height: $webHeight)
-                .frame(height: webHeight)
             if !message.attachments.isEmpty {
                 attachmentsView
             }
         }
+    }
+
+    private struct BodyIdentity: Hashable {
+        let account: String
+        let messageID: String
+    }
+
+    private func subjectPreference(_ translation: String?) -> [MessageSubjectTranslations.Message: String] {
+        guard let translation else { return [:] }
+        return [.init(account: account, id: message.id, subject: message.subject): translation]
+    }
+
+    @ViewBuilder
+    private func originalBody(textReader: MessageWebView.TextReader? = nil,
+                              translation: MailTranslationDOM.Translation? = nil) -> some View {
+        if showsRemoteBanner {
+            remoteBanner
+        }
+        MessageWebView(html: message.bodyHTML, blockRemote: !remoteEnabled,
+                       messageID: message.id, height: $webHeight,
+                       textReader: textReader, translation: translation)
+            .frame(height: webHeight)
     }
 
     private var showsRemoteBanner: Bool {
@@ -189,6 +224,7 @@ struct MessageCard: View {
 
     let message: RenderedMessage
     let account: String
+    let threadSubject: String
     let isExpanded: Bool
     /// 未读状态来自池子，不存在卡片自己身上。
     let isUnread: Bool
@@ -205,7 +241,7 @@ struct MessageCard: View {
             header
             if isExpanded {
                 Divider().padding(.horizontal, 12)
-                MessageBodySection(message: message, account: account)
+                MessageBodySection(message: message, account: account, threadSubject: threadSubject)
                     .padding(Self.bodyInset)
             }
         }

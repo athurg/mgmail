@@ -161,6 +161,8 @@ struct MessageWebView: NSViewRepresentable {
     /// 用来记住这封正文的高度，下次打开直接按它铺开。
     var messageID: String = ""
     @Binding var height: CGFloat
+    var textReader: TextReader?
+    var translation: MailTranslationDOM.Translation?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -170,15 +172,19 @@ struct MessageWebView: NSViewRepresentable {
         // 让页面能把内容高度变化（图片加载、布局变动）回传给宿主。
         webView.configuration.userContentController.add(context.coordinator, name: "heightChanged")
         webView.navigationDelegate = context.coordinator
+        textReader?.webView = webView
         context.coordinator.load(in: webView)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        let translationChanged = context.coordinator.parent.translation != translation
+        context.coordinator.parent = self
         // html 或 blockRemote 变化时重新加载
         if context.coordinator.lastHTML != html || context.coordinator.lastBlockRemote != blockRemote {
-            context.coordinator.parent = self
             context.coordinator.load(in: webView)
+        } else if translationChanged {
+            context.coordinator.updateTranslation(in: webView)
         }
     }
 
@@ -186,8 +192,29 @@ struct MessageWebView: NSViewRepresentable {
     /// web view 本身不扔，还给回收站。
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "heightChanged")
+        if let reader = coordinator.parent.textReader, reader.webView === webView {
+            reader.webView = nil
+        }
         if let reusable = webView as? PassthroughWebView {
             WebViewPool.recycle(reusable)
+        }
+    }
+
+    @MainActor
+    final class TextReader: ObservableObject {
+        fileprivate weak var webView: WKWebView?
+        @Published var rejectedTranslation: MailTranslationDOM.Translation?
+
+        func read() async throws -> [String] {
+            guard let webView, let coordinator = webView.navigationDelegate as? Coordinator,
+                  coordinator.parent.textReader === self else { throw ReadError.pageNotReady }
+            return try await coordinator.readText(in: webView)
+        }
+
+        fileprivate enum ReadError: LocalizedError {
+            case pageNotReady
+
+            var errorDescription: String? { "正文尚未加载完成，请稍后重试。" }
         }
     }
 
@@ -202,8 +229,43 @@ struct MessageWebView: NSViewRepresentable {
         /// 否则这封信会先按别人的高度铺一下。
         private var navigation: WKNavigation?
         private var committed = false
+        private var loadID = UUID()
 
         init(_ parent: MessageWebView) { self.parent = parent }
+
+        @MainActor
+        fileprivate func readText(in webView: WKWebView) async throws -> [String] {
+            guard committed, let navigation else { throw TextReader.ReadError.pageNotReady }
+            let result: Any = try await withCheckedThrowingContinuation { continuation in
+                webView.callAsyncJavaScript(
+                    MailTranslationDOM.read, in: nil, in: .defaultClient
+                ) { continuation.resume(with: $0) }
+            }
+            guard committed, navigation === self.navigation, webView.navigationDelegate === self,
+                  let text = result as? [String] else { throw TextReader.ReadError.pageNotReady }
+            return text
+        }
+
+        @MainActor
+        fileprivate func updateTranslation(in webView: WKWebView) {
+            guard committed, let navigation else { return }
+            let translation = parent.translation
+            let arguments: [String: Any] = [
+                "source": translation?.source ?? [],
+                "target": translation.map { $0.target as Any } ?? NSNull()
+            ]
+            webView.callAsyncJavaScript(MailTranslationDOM.display, arguments: arguments,
+                                        in: nil, in: .defaultClient) { [weak self, weak webView] result in
+                guard let self, let webView, let translation,
+                      webView.navigationDelegate === self, self.navigation === navigation,
+                      self.parent.translation == translation else { return }
+                // 解析过程中页还没准备好；didFinish 会重新尝试。
+                if case .success(let value) = result, value is NSNull { return }
+                if (try? result.get() as? Bool) != true {
+                    self.parent.textReader?.rejectedTranslation = translation
+                }
+            }
+        }
 
         /// 收到页面回传的内容尺寸，同步更新宿主 frame，避免内部产生纵向溢出滚动；
         /// 横向溢没溢出则交给 web view，它据此决定横滑要不要留下自己滚。
@@ -233,13 +295,16 @@ struct MessageWebView: NSViewRepresentable {
             let block = parent.blockRemote
             committed = false
             navigation = nil
+            let loadID = UUID()
+            self.loadID = loadID
             Task { @MainActor in
+                let list = block ? await RemoteContentBlocker.shared.ruleList() : nil
+                // 规则编译期间可能换了邮件或远程内容设置，只加载最后一次请求。
+                guard webView.navigationDelegate === self, self.loadID == loadID else { return }
                 webView.configuration.userContentController.removeAllContentRuleLists()
-                if block, let list = await RemoteContentBlocker.shared.ruleList() {
+                if let list {
                     webView.configuration.userContentController.add(list)
                 }
-                // 等规则的这一小会儿里视图可能已经被拆掉、web view 已经在给别的信用了
-                guard webView.navigationDelegate === self else { return }
                 self.navigation = webView.loadHTMLString(Self.wrap(html), baseURL: nil)
             }
         }
@@ -250,6 +315,9 @@ struct MessageWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard navigation === self.navigation else { return }
+            if parent.translation != nil {
+                updateTranslation(in: webView)
+            }
             // 关掉 WKWebView 内部滚动视图的弹性，配合精确高度，让内部无内容可滚，
             // 滚轮事件顺着响应链交给外层 ScrollView 整体滚动。
             disableInternalScrollElasticity(webView)

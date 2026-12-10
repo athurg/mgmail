@@ -2,6 +2,8 @@ import Foundation
 
 /// 渲染用的单封邮件视图模型。
 struct RenderedMessage: Codable, Identifiable {
+    static let emptyBodyHTML = "<p style=\"color:#888\">（此邮件没有可显示的正文）</p>"
+
     let id: String
     let fromName: String
     let fromEmail: String
@@ -148,7 +150,7 @@ enum MessageBodyLoader {
         } else if let text, !text.isEmpty {
             body = "<div style=\"white-space:pre-wrap\">\(escapeHTML(text))</div>"
         } else {
-            body = "<p style=\"color:#888\">（此邮件没有可显示的正文）</p>"
+            body = RenderedMessage.emptyBodyHTML
         }
 
         return RenderedMessage(
