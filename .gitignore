@@ -4,3 +4,8 @@ dist/
 .DS_Store
 # 本地 OAuth 客户端凭据不应入库
 oauth_client.json
+# 本机 Apple 签名配置与账号备份
+*.provisionprofile
+*.mobileprovision
+*.mgmailbackup
+Resources/iCloud.entitlements

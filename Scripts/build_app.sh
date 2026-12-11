@@ -55,7 +55,9 @@ write_info_plist "$APP_DIR" "$SHORT_VERSION" "$BUILD_NUMBER"
 # 从而开发阶段重编译后不再反复弹钥匙串授权。
 # 证书可用「钥匙串访问 → 证书助理 → 创建证书」生成（类型：代码签名，自签名根）。
 SIGN_IDENTITY="${MGMAIL_SIGN_IDENTITY:-Mgmail Dev}"
-if security find-identity -p codesigning 2>/dev/null | grep -q "\"$SIGN_IDENTITY\""; then
+if [[ -n "${MGMAIL_ICLOUD_CONTAINER:-}" ]]; then
+  sign_icloud_app "$APP_DIR"
+elif security find-identity -p codesigning 2>/dev/null | grep -q "\"$SIGN_IDENTITY\""; then
   echo "==> 用「${SIGN_IDENTITY}」签名"
   codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP_DIR"
 else
