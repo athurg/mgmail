@@ -14,7 +14,7 @@ enum SettingsKey {
 
 /// 设置窗口的标签页。
 enum SettingsTab: String {
-    case accounts, profiles, display, sync, notifications, privacy, updates
+    case accounts, profiles, display, sync, notifications, privacy, updates, backup
 }
 
 /// 设置窗口（⌘,）：账号、分组、显示、同步、通知、隐私、更新。
@@ -32,6 +32,10 @@ struct SettingsView: View {
             ProfileSettingsPane()
                 .tabItem { Label("分组", systemImage: "square.stack") }
                 .tag(SettingsTab.profiles.rawValue)
+
+            AccountBackupSettingsPane()
+                .tabItem { Label("备份", systemImage: "icloud") }
+                .tag(SettingsTab.backup.rawValue)
 
             Form {
                 Section {

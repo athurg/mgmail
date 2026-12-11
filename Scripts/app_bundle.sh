@@ -8,6 +8,36 @@
 
 EXECUTABLE="MgmailApp"
 
+# 私有 iCloud 容器需要 Apple 签名及授权描述文件；不伪造一个 ad-hoc entitlement。
+# 显式提供完整配置才启用，普通构建继续可用但备份页会说明缺少配置。
+sign_icloud_app() {
+  local app_dir="$1"
+  [[ -n "${MGMAIL_ICLOUD_CONTAINER:-}" ]] || return 1
+  if [[ -z "${MGMAIL_SIGN_IDENTITY:-}" || "$MGMAIL_SIGN_IDENTITY" == "-" ||
+        ! -f "${MGMAIL_ICLOUD_ENTITLEMENTS:-}" || ! -f "${MGMAIL_PROVISION_PROFILE:-}" ]]; then
+    echo "iCloud 构建需要 MGMAIL_SIGN_IDENTITY、MGMAIL_ICLOUD_ENTITLEMENTS 和 MGMAIL_PROVISION_PROFILE。" >&2
+    exit 2
+  fi
+  # 不写 NSUbiquitousContainers 的公开文档声明：备份位于私有容器根目录，不是 Documents。
+  python3 - "$MGMAIL_ICLOUD_ENTITLEMENTS" "$MGMAIL_ICLOUD_CONTAINER" <<'PYEOF'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    e = plistlib.load(f)
+container = sys.argv[2]
+if (not container.startswith("iCloud.") or
+    container not in e.get("com.apple.developer.ubiquity-container-identifiers", []) or
+    container not in e.get("com.apple.developer.icloud-container-identifiers", []) or
+    "CloudDocuments" not in e.get("com.apple.developer.icloud-services", []) or
+    not e.get("com.apple.developer.team-identifier")):
+    sys.exit("iCloud entitlement 缺少容器、CloudDocuments 或 Team ID")
+PYEOF
+  /usr/libexec/PlistBuddy -c "Add :MgmailICloudContainer string $MGMAIL_ICLOUD_CONTAINER" "$app_dir/Contents/Info.plist"
+  cp "$MGMAIL_PROVISION_PROFILE" "$app_dir/Contents/embedded.provisionprofile"
+  codesign --force --options runtime --sign "$MGMAIL_SIGN_IDENTITY" \
+    --entitlements "$MGMAIL_ICLOUD_ENTITLEMENTS" "$app_dir"
+  codesign --verify --strict "$app_dir"
+}
+
 # 两种「身份」：正式包（分发、CI 出的）和开发包（本机 build_app.sh 出的）。
 # 名字、bundle id、图标、数据目录全都分开，否则两个包同时跑起来既认不出谁是谁，
 # 又共用同一份 UserDefaults、同一个 Application Support 目录，同步位点互相踩。

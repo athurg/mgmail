@@ -71,6 +71,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 ## 功能（v1）
 
 - 多账户 OAuth 登录（PKCE + 回环重定向，refresh token 存权限 0600 的本地文件）
+- iCloud 私有账号备份：加密导出配置与 refresh token，导入预览与非破坏性合并（需 Apple iCloud 签名构建，见下文）
 - 读取收件邮件：会话列表、正文（WKWebView，默认拦截远程内容）、附件下载；信头按需显示收件人 / 抄送 / 密送（有才显示，右栏点一下摊开长名单）
 - 标签管理：加/去标签、已读未读、加星标、归档、新建/改名/删除标签
 - 写邮件：撰写（⌘N）、回复 / 全部回复 / 转发（⌘R、⇧⌘R、⇧⌘F）、抄送密送、附件、存草稿
@@ -79,6 +80,56 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 - 长截图与导出：单封邮件预览、可选主题 / 邮件头 / 窗口轮廓及本次截图的远程图片开关，支持复制图片、导出 PNG（超长自动支持缩放或分图）与矢量 PDF
 - 新邮件通知：系统横幅 + Dock 未读角标，可按账号和邮件类别筛
 - 自动更新：从 GitHub Release 比对版本，一键下载、替换、重启；正式版 / 开发版两个渠道
+
+## iCloud 私有账号备份
+
+入口：**设置 → 备份**。两台 Mac 必须登录同一个 Apple ID、开启 iCloud Drive，
+并运行被授权访问同一个 iCloud 容器的 Mgmail 构建。
+
+- 导出：输入并确认至少 12 字符的备份密码，点「加密导出到 iCloud」。每次创建独立快照，
+  不覆盖其它设备的备份；本地写入成功不代表系统已上传完成。
+- 导入：刷新备份列表、选择快照、输入它的密码，点「预览合并」，确认后应用。
+  未下载的快照会触发系统下载，稍后再次预览即可。
+- 范围：账号显示名、备注、颜色、头像 URL、分组、账号通知静音项、有效 OAuth 客户端配置
+  （包括应用内置的那份）与 refresh token。**不包含**邮件、头像图片缓存、同步位点和设备级偏好。
+- 合并：邮箱忽略大小写去重；保留本机非空字段与已有令牌，只补缺失项；分组按 ID 或同名匹配，
+  保留本机已有归属，避免账号同时进入多个分组。重复导入不会重复添加，不会删除本机账号。
+  本机已有账号时，OAuth client ID 必须与备份一致，否则拒绝导入。
+- 备份使用 PBKDF2-SHA256（600,000 次、随机盐）与 AES-256-GCM 加密；密码不保存、无法找回，
+  也不会上传。令牌已被 Google 撤销或过期时，导入不能恢复授权，仍需重新登录。
+  删除本机账号不会删除旧云端备份；需要彻底撤销访问时，请在 Google 账户中撤销授权。
+
+### 启用真正的 iCloud 容器
+
+默认 CI 的 ad-hoc 签名、普通自签名和 `swift run` **不能使用私有容器**，备份页会明确报错，
+不会回退到公开 iCloud Drive 目录。必须先在 Apple Developer 后台为应用标识启用 iCloud /
+iCloud Documents、关联容器，并生成匹配的 macOS 描述文件和代码签名证书。
+
+1. 参考 `Resources/iCloud.entitlements.example`，创建本机 `Resources/iCloud.entitlements`，
+   将 Team ID、应用标识、容器名和环境改成描述文件实际授权的值。
+2. 正式包的应用标识是 `com.mgmail.app`，开发包是 `com.mgmail.app.dev`，各自需要匹配的
+   描述文件和 entitlement。若要互相迁移，需授权同一个容器和兼容的环境；通常建议开发包用独立容器。
+3. 配置后打包：
+
+```bash
+export MGMAIL_ICLOUD_CONTAINER="iCloud.com.mgmail.app"
+export MGMAIL_SIGN_IDENTITY="Developer ID Application: Your Name (YOUR_TEAM_ID)"
+export MGMAIL_ICLOUD_ENTITLEMENTS="$PWD/Resources/iCloud.entitlements"
+export MGMAIL_PROVISION_PROFILE="/absolute/path/to/Mgmail.provisionprofile"
+bash Scripts/package_dist.sh
+# 开发包则用 bash Scripts/build_app.sh，签名配置必须匹配 .dev 身份
+```
+
+脚本会嵌入描述文件、写入容器标识并携带 entitlement 签名；缺少配置时直接失败。
+备份位于 ubiquity 容器根目录的 `AccountBackups/`，不在 `Documents/`，也不声明公开文档容器。
+这是应用专属的同步位置，不是用来抵御本机用户或同一用户恶意进程的安全边界，敏感内容仍靠备份密码加密。
+
+> 当前公开更新渠道仍分发 ad-hoc 包。iCloud 签名构建请关闭自动检查更新，不要用公开更新包替换，
+> 否则会失去容器访问权限（备份不会因此被删除）。签名与公证仍需按你的分发方式配置。
+
+本地自检：`bash Scripts/check_account_backup.sh`（仅用合成数据，不访问真实令牌或 iCloud）。
+发布前还需用实际签名包在两台 Mac 上验证：导出、等待上传、发现远端快照、下载、
+错误密码、合并确认、重复导入，以及退出 iCloud / 断网时的错误提示。
 
 ## 写邮件
 
@@ -103,6 +154,7 @@ Scripts/check_search.sh     # 本地搜索的解析与匹配
 Scripts/check_rawsource.sh  # 邮件原文的拆解
 Scripts/check_settings.sh   # settings.json 的读取与从 UserDefaults 搬家
 Scripts/check_export.sh     # 长截图的文件名清理、PNG 缩放与分段规划
+bash Scripts/check_account_backup.sh # 账号备份加密、校验与智能合并
 ```
 
 盯的都是那些**本地看着没错、事后才发现不对**的地方。
@@ -368,4 +420,5 @@ updates/                   下载中的更新包，装完或下次启动就清�
 
 > `tokens/` 里是**长期有效**的 refresh token，明文存放，靠文件权限保护。
 > 这是相对钥匙串的一次明确降级（换来的是不再反复弹授权框），细节见 `Auth/TokenStore.swift`
-> 的注释。拿到这个文件就等于拿到你的 Gmail 读写权限，别让它离开这台机器。
+> 的注释。拿到这个文件就等于拿到你的 Gmail 读写权限，不要直接上传或发送明文令牌。
+> 跨设备迁移请使用「设置 → 备份」的密码加密备份，并妥善保管密码。

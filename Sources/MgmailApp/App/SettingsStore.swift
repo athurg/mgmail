@@ -117,6 +117,22 @@ final class SettingsStore: ObservableObject, @unchecked Sendable {
 
     // MARK: - 文件
 
+    /// 导入必须能够报告落盘失败，不能像普通偏好设置一样仅记日志。
+    func updatePersisting(_ change: (inout AppSettings) throws -> Void) throws {
+        try lock.withLock {
+            var next = settings
+            try change(&next)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                     withIntermediateDirectories: true)
+            try encoder.encode(next).write(to: fileURL, options: .atomic)
+            settings = next
+        }
+        if Thread.isMainThread { objectWillChange.send() }
+        else { DispatchQueue.main.async { self.objectWillChange.send() } }
+    }
+
     private static func load(from url: URL) -> AppSettings {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else {

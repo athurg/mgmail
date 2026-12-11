@@ -50,11 +50,15 @@ struct GoogleConfig {
 
     private static func load(from url: URL) -> GoogleConfig? {
         guard let data = try? Data(contentsOf: url) else { return nil }
+        return decode(data)
+    }
+
+    static func decode(_ data: Data) -> GoogleConfig? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         // 桌面应用是 "installed"，网页应用是 "web"
         let node = (root["installed"] as? [String: Any]) ?? (root["web"] as? [String: Any])
         guard let node,
-              let clientID = node["client_id"] as? String
+              let clientID = node["client_id"] as? String, !clientID.isEmpty
         else { return nil }
         return GoogleConfig(
             clientID: clientID,

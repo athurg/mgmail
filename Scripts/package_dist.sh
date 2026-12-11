@@ -45,8 +45,13 @@ copy_app_icon "$APP_DIR"
 copy_oauth_client "$APP_DIR"
 write_info_plist "$APP_DIR" "$SHORT_VERSION" "$BUILD_NUMBER"
 
-echo "==> ad-hoc 签名"
-codesign --force --deep --sign - "$APP_DIR"
+if [[ -n "${MGMAIL_ICLOUD_CONTAINER:-}" ]]; then
+  echo "==> Apple iCloud 签名"
+  sign_icloud_app "$APP_DIR"
+else
+  echo "==> ad-hoc 签名（不支持 iCloud 私有容器）"
+  codesign --force --deep --sign - "$APP_DIR"
+fi
 
 echo "==> 打包 zip"
 ZIP="$DIST/$APP_NAME.zip"
