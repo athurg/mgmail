@@ -124,8 +124,7 @@ struct MessageBodySection: View {
     ///
     /// 这是「这一次」的开关，让正文立刻切过去；「以后每次」记在池子里，见 `remoteEnabled`。
     @State private var showRemote = false
-    /// 全局设置：是否默认加载远程内容。默认关闭。
-    @Setting(\.display.loadRemoteContentByDefault) private var loadRemoteByDefault
+    @Setting(\.display) private var display
 
     init(message: RenderedMessage, account: String, threadSubject: String) {
         self.message = message
@@ -135,12 +134,8 @@ struct MessageBodySection: View {
         _webHeight = State(initialValue: MessageBodyLayout.height(for: message.id))
     }
 
-    /// 本封邮件最终是否加载远程内容：全局默认开启、这次点过，或以前打开时点过。
-    ///
-    /// 最后一项每次重绘都去池子里查一下，一次 Set 查找，比在 onAppear 里抄一份
-    /// 进 State 省事，也不会有「抄的时候池子还没恢复好」这种时间差。
     private var remoteEnabled: Bool {
-        loadRemoteByDefault || showRemote
+        display.allowsRemoteContent(from: message.fromEmail) || showRemote
             || mailStore.allowsRemoteContent(account: account, messageID: message.id)
     }
 
@@ -203,14 +198,31 @@ struct MessageBodySection: View {
             Text("已阻止远程内容以保护隐私")
                 .font(.caption)
             Spacer()
-            Button("加载远程内容") {
-                showRemote = true
-                mailStore.allowRemoteContent(account: account, messageID: message.id)
+            Group {
+                if let address = AppSettings.Display.senderAddress(message.fromEmail) {
+                    Menu {
+                        Button("始终允许来自 \(address) 的远程内容") {
+                            display.remoteContentSenders.insert(address)
+                        }
+                    } label: {
+                        Text("加载远程内容")
+                    } primaryAction: {
+                        loadForMessage()
+                    }
+                } else {
+                    Button("加载远程内容", action: loadForMessage)
+                }
             }
+            .fixedSize()
             .controlSize(.small)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+    }
+
+    private func loadForMessage() {
+        showRemote = true
+        mailStore.allowRemoteContent(account: account, messageID: message.id)
     }
 
     private var attachmentsView: some View {

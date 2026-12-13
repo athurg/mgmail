@@ -29,6 +29,22 @@ struct AppSettings: Codable, Equatable {
         /// 关闭不只是为了隐私：WebKit 在远程资源加载完之前不渲染任何内容，
         /// 一封带几个外链图片的邮件，正文要等上一两秒才出得来；挡掉之后是秒开。
         var loadRemoteContentByDefault = false
+        /// 所有收件账号共用。只保存完整邮箱，不按显示名、域名或别名扩展匹配。
+        var remoteContentSenders: Set<String> = []
+
+        static func senderAddress(_ raw: String) -> String? {
+            let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard address.wholeMatch(of: #/[^\s\p{C}@<>,;:"()\[\]\\]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/#) != nil else {
+                return nil
+            }
+            return address.lowercased()
+        }
+
+        func allowsRemoteContent(from sender: String) -> Bool {
+            if loadRemoteContentByDefault { return true }
+            guard !remoteContentSenders.isEmpty, let address = Self.senderAddress(sender) else { return false }
+            return remoteContentSenders.contains(address)
+        }
     }
 
     struct Sync: Codable, Equatable {
