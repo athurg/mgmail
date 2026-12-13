@@ -15,7 +15,7 @@ struct MailExportRequest: Identifiable {
     init(message: RenderedMessage, account: String, bodyWidth: CGFloat, mailStore: MailStore) {
         self.message = message
         self.bodyWidth = bodyWidth
-        blockRemote = !SettingsStore.shared.current.display.loadRemoteContentByDefault
+        blockRemote = !SettingsStore.shared.current.display.allowsRemoteContent(from: message.fromEmail)
             && !mailStore.allowsRemoteContent(account: account, messageID: message.id)
         hasRemoteResources = MailExportHTML.hasRemoteResources(message.bodyHTML)
     }

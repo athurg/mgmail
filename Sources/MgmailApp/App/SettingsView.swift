@@ -20,8 +20,22 @@ enum SettingsTab: String {
 /// 设置窗口（⌘,）：账号、分组、显示、同步、通知、隐私、更新。
 struct SettingsView: View {
     @Setting(\.display.loadRemoteContentByDefault) private var loadRemoteByDefault
+    @Setting(\.display.remoteContentSenders) private var remoteSenders
+    @State private var newSender = ""
     @Setting(\.display.conversationView) private var conversationView
     @AppStorage(SettingsKey.settingsTab) private var selectedTab = SettingsTab.accounts.rawValue
+
+    private var candidateSender: String? {
+        guard let address = AppSettings.Display.senderAddress(newSender),
+              !remoteSenders.contains(address) else { return nil }
+        return address
+    }
+
+    private func addSender() {
+        guard let address = candidateSender else { return }
+        remoteSenders.insert(address)
+        newSender = ""
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -59,12 +73,31 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("默认加载邮件中的远程内容", isOn: $loadRemoteByDefault)
-                    Text("默认关闭。含远程图片/样式的邮件会先阻止加载，并在正文上方显示提示，需手动点击「加载远程内容」；点过的邮件会记住，再打开时直接加载。开启可获得完整排版，代价有两个：可能被发件人用追踪像素得知你已读，以及正文要等这些图片下载完才显示——带外链图片的邮件因此会慢上一两秒。")
+                    Text("开启后，所有邮件都会加载远程图片和样式，发件人可能借此得知你已读。关闭时，仍会加载白名单发件人和已单独允许的邮件中的远程内容。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Text("远程内容")
+                }
+                Section {
+                    HStack {
+                        TextField("发件人邮箱", text: $newSender)
+                            .onSubmit(addSender)
+                        Button("添加", action: addSender)
+                            .disabled(candidateSender == nil)
+                    }
+                    ForEach(remoteSenders.sorted(), id: \.self) { address in
+                        HStack {
+                            Text(verbatim: address).textSelection(.enabled)
+                            Spacer()
+                            Button("移除") { remoteSenders.remove(address) }
+                        }
+                    }
+                } header: {
+                    Text("发件人白名单")
+                } footer: {
+                    Text("所有收件账号共用。也可在邮件中点击「加载远程内容」旁的箭头添加。")
                 }
             }
             .formStyle(.grouped)

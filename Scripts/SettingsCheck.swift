@@ -59,6 +59,21 @@ struct SettingsCheck {
         full.profiles = [Profile(id: "p1", name: "工作", colorIndex: 2, memberEmails: ["a@x.com"])]
         full.currentProfileID = "p1"
         full.display.conversationView = true
+        full.display.remoteContentSenders = ["news+daily@example.com"]
+        expect(decode(#"{"display":{"loadRemoteContentByDefault":false}}"#)?.display.remoteContentSenders.isEmpty == true,
+               "老设置默认没有白名单")
+        expect(full.display.allowsRemoteContent(from: " News+Daily@Example.COM "), "忽略首尾空白及大小写")
+        for other in ["news@example.com", "news+daily@example.com.evil", "other@example.com"] {
+            expect(!full.display.allowsRemoteContent(from: other), "仅匹配完整邮箱：\(other)")
+        }
+        for invalid in ["", "某人", "@example.com", "a@@example.com", "A <a@example.com>", "a@example.com,b@example.com"] {
+            expect(AppSettings.Display.senderAddress(invalid) == nil, "拒绝无效地址：\(invalid)")
+        }
+        var display = full.display
+        display.remoteContentSenders.removeAll()
+        expect(!display.allowsRemoteContent(from: "news+daily@example.com"), "移除后恢复拦截")
+        display.loadRemoteContentByDefault = true
+        expect(display.allowsRemoteContent(from: ""), "全局开启时无需匹配白名单")
         full.sync.backfillDays = 365
         full.notify.mutedAccounts = ["b@x.com"]
         full.update.channel = "dev"
