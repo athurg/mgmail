@@ -10,7 +10,7 @@ struct Account: Identifiable, Hashable {
     var note: String = ""
     /// Google 头像 URL（登录时获取，可空）。
     var avatarURL: String?
-    /// 用户选的代表色（`#rrggbb`，可空）。多账号混在一个列表里时，每行左侧用它画一道竖条区分来源；
+    /// 用户选的代表色（`#rrggbb`，可空）。用于没有头像时的首字母底色。
     /// 没选时用 `avatarColor` 从 email 推导的那个色。
     var colorHex: String?
 

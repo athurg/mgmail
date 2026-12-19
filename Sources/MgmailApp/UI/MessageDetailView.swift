@@ -39,7 +39,7 @@ struct MessageDetailView: View {
                 StackedSelectionView(
                     infos: appState.selectedInfos,
                     total: appState.selectedThreads.count,
-                    selection: Array(appState.selectedThreads),
+                    selection: appState.selectedThreads.concreteThreads,
                     isLeaving: !isMultiSelection,
                     onLeaveFinished: { if !isMultiSelection { stackVisible = false } }
                 )
@@ -80,12 +80,17 @@ struct MessageDetailView: View {
         } else if model.isLoading && model.messages.isEmpty {
             ProgressView("加载中…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ThreadDetailPane(model: model, onTrash: requestTrash, pinnedHeader: true)
+            ThreadDetailPane(model: model, onTrash: requestTrash, pinnedHeader: true, group: appState.singleSelection?.copies)
         }
     }
 
-    private var taskKey: String {
-        "\(appState.singleSelection?.accountID ?? "")|\(appState.singleSelection?.threadID ?? "")|\(conversationView)"
+    private struct DetailKey: Equatable {
+        let selection: SelectedThread?
+        let conversation: Bool
+    }
+
+    private var taskKey: DetailKey {
+        DetailKey(selection: appState.singleSelection, conversation: conversationView)
     }
 
     /// 「当前这串会话在池子里有几封」。带上会话 id，换了会话就不是同一个计数了。
@@ -105,6 +110,7 @@ struct MessageDetailView: View {
         await model.open(account: selected.accountID, threadID: selected.threadID,
                          conversation: conversationView)
         // 打开即标记已读（改的是池子里的标签，列表跟着一起变）
+        guard !Task.isCancelled, selected == appState.singleSelection, selected.copies == nil else { return }
         model.markReadOnOpenIfNeeded()
     }
 }
@@ -240,6 +246,7 @@ struct MessageCard: View {
     let isExpanded: Bool
     /// 未读状态来自池子，不存在卡片自己身上。
     let isUnread: Bool
+    var isGroupPreview = false
     let showsExportButton: Bool
     let onExport: () -> Void
     let onToggle: () -> Void
@@ -292,10 +299,12 @@ struct MessageCard: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
-            Button("长截图…", action: onExport)
-            Button("查看原始邮件") {
-                openWindow(id: RawSourceWindow.id,
-                           value: RawSourceTarget(accountID: account, messageID: message.id))
+            if !isGroupPreview {
+                Button("长截图…", action: onExport)
+                Button("查看原始邮件") {
+                    openWindow(id: RawSourceWindow.id,
+                               value: RawSourceTarget(accountID: account, messageID: message.id))
+                }
             }
         }
     }

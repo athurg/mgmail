@@ -57,6 +57,10 @@ final class MessageDetailModel: ObservableObject {
 
     /// 打开一封邮件/一串会话：缓存有就用缓存（不联网），没有才拉一次。
     func open(account: String, threadID: String, conversation: Bool) async {
+        if self.account != account || self.threadID != threadID {
+            messages = []
+            subject = ""
+        }
         self.account = account
         self.threadID = threadID
         self.conversation = conversation
@@ -64,11 +68,12 @@ final class MessageDetailModel: ObservableObject {
 
         if let cached = await MailCache.shared.thread(account: account, threadID: threadID,
                                                      conversation: conversation) {
-            guard self.threadID == threadID else { return }
+            guard self.account == account, self.threadID == threadID, !Task.isCancelled else { return }
             messages = cached.messages
             subject = cached.subject
             return
         }
+        guard !Task.isCancelled, self.account == account, self.threadID == threadID else { return }
         messages = []
         subject = ""
         await fetch(account: account, threadID: threadID)
@@ -82,13 +87,13 @@ final class MessageDetailModel: ObservableObject {
         do {
             let loaded = try await MessageBodyLoader.load(account: account, threadID: threadID,
                                                           conversation: conversation)
-            guard self.threadID == threadID else { return } // 期间已切换
+            guard self.account == account, self.threadID == threadID, !Task.isCancelled else { return } // 期间已切换
             messages = loaded.thread.messages
             subject = loaded.thread.subject
         } catch {
             // 取消不是错误：那是用户自己切走了。何况这时 model 多半已经在给下一封用，
             // 把这条错误盖上去，界面报的就是另一封邮件加载失败。
-            guard !error.isCancellation, self.threadID == threadID else { return }
+            guard !error.isCancellation, self.account == account, self.threadID == threadID, !Task.isCancelled else { return }
             loadError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }

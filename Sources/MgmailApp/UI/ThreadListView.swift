@@ -195,6 +195,13 @@ struct ThreadListView: View {
             openWindow(id: RawSourceWindow.id,
                        value: RawSourceTarget(accountID: request.account, messageID: request.id))
         }
+        .onChange(of: model.summariesVersion) { _, _ in
+            // 同步、过滤或单独归档可能改变组内成员。不能让旧工具栏继续操作已离组的邮件。
+            let obsolete = appState.selectedThreads.filter { key in
+                key.copies != nil && !model.summaries.contains { $0.key == key }
+            }
+            if !obsolete.isEmpty { appState.selectedThreads.subtract(obsolete) }
+        }
         .onChange(of: appState.selectedThreads) { _, sel in
             // 摘要只有多选的叠加卡片用得上。只选一封时不去算、也不往 appState 里写：
             // 写一次就是全窗口所有订阅它的视图再重跑一遍，而单选正是点得最勤的时候。
@@ -448,6 +455,12 @@ struct ThreadListView: View {
         .background(ThreadRowFrameReporter(key: summary.key))
         .tag(summary.key)
         .listRowBackground(dropRowBackground(summary))
+        .listRowSeparator(.hidden)
+        .overlay(alignment: .bottom) {
+            if summary.endsListGroup {
+                Divider().padding(.leading, 16).allowsHitTesting(false)
+            }
+        }
     }
 
     /// 可放置的行给浅色底，鼠标悬停其上时加深；非拖拽态返回 nil 以保留系统的选中高亮。
@@ -532,7 +545,7 @@ struct ThreadListView: View {
     @ViewBuilder
     private var batchBar: some View {
         if appState.selectedThreads.count >= 2 {
-            let sel = Array(appState.selectedThreads)
+            let sel = appState.selectedThreads.concreteThreads
             let placements = selectionPlacements
             HStack(spacing: 14) {
                 Text("已选 \(sel.count) 封").font(.callout).foregroundStyle(.secondary)
@@ -576,18 +589,11 @@ struct ThreadListView: View {
     /// 有一封还能删就摆删除，有一封还能归档就摆归档——按下去只作用于对得上的那部分，
     /// 筛选在 `ThreadRowCoordinator` 里做。
     private var selectionPlacements: Set<MailPlacement> {
-        let selected = appState.selectedThreads
-        return Set(model.summaries.filter { selected.contains($0.key) }
-            .map { MailPlacement(labels: $0.labelIds) })
+        Set(appState.selectedThreads.concreteThreads.map { model.placement(of: $0) })
     }
 
-    /// 列表里不止一个账号时，给每行一个来源账号徽标。
-    ///
-    /// 判断依据是「这次实际算了哪几个账号」而不是「是不是聚合视图」：
-    /// 在某个账号的收件箱里把搜索范围放到「所有账号」，结果里就会混进别人的邮件，
-    /// 那时候不标出来，看到的人只会以为这封信也是当前账号的。
     private func badge(for summary: ThreadSummary) -> Account? {
-        guard searchAccounts.count > 1 else { return nil }
+        guard summary.copies == nil else { return nil }
         return appState.accounts.first { $0.id == summary.accountID }
     }
 
@@ -671,18 +677,32 @@ private struct ThreadListRow: View {
         }.tint(.orange)
     }
 
+    private var placements: Set<MailPlacement> {
+        guard let copies = summary.copies else { return [placement] }
+        return Set(copies.map { rows.model.placement(of: $0) })
+    }
+
+    private var commonMove: MailPlacement? {
+        let states = placements
+        if states.allSatisfy(\.canArchive) { return .inbox }
+        if states.allSatisfy(\.canMoveToInbox) { return .archived }
+        return nil
+    }
+
     @ViewBuilder
     private var trailingSwipe: some View {
-        if placement.canTrash {
+        if placements.allSatisfy(\.canTrash) {
             Button(role: .destructive) { rows.trash(summary) } label: {
                 Image(systemName: "trash")
             }
         }
-        Button {
-            if placement.canArchive { rows.archive(summary) } else { rows.moveToInbox(summary) }
-        } label: {
-            Image(systemName: placement.moveIcon)
-        }.tint(.blue)
+        if let move = commonMove {
+            Button {
+                if move.canArchive { rows.archive(summary) } else { rows.moveToInbox(summary) }
+            } label: {
+                Image(systemName: move.moveIcon)
+            }.tint(.blue)
+        }
     }
 
     @ViewBuilder
@@ -690,16 +710,24 @@ private struct ThreadListRow: View {
         let n = rows.targets(summary).count
         let suffix = n > 1 ? "（\(n) 封）" : ""
         // 双击是这个功能的主入口，但双击本身看不见，菜单里得留个能被发现的说法
-        Button("在新窗口中打开") { rows.openInWindow(summary.key) }
-        Button("查看原始邮件") { rows.showRawSource(summary) }
+        if summary.copies != nil {
+            Button(summary.isExpanded ? "收起邮件" : "展开邮件") { rows.toggleGroup(summary.key) }
+        } else {
+            Button("在新窗口中打开") { rows.openInWindow(summary.key) }
+            Button("查看原始邮件") { rows.showRawSource(summary) }
+        }
         Divider()
         Button((summary.isUnread ? "标记为已读" : "标记为未读") + suffix) { rows.toggleUnread(summary) }
         Button((summary.isStarred ? "取消旗标" : "旗标") + suffix) { rows.toggleStar(summary) }
-        Button(placement.moveTitle + suffix) {
-            if placement.canArchive { rows.archive(summary) } else { rows.moveToInbox(summary) }
+        if let move = commonMove {
+            Button(move.moveTitle + suffix) {
+                if move.canArchive { rows.archive(summary) } else { rows.moveToInbox(summary) }
+            }
         }
-        labelSubmenu(suffix)
-        if placement.canTrash {
+        if summary.copies == nil && rows.targets(summary).allSatisfy({ $0.accountID == summary.accountID }) {
+            labelSubmenu(suffix)
+        }
+        if placements.allSatisfy(\.canTrash) {
             Divider()
             Button("删除" + suffix, role: .destructive) { rows.trash(summary) }
         }
@@ -727,11 +755,19 @@ private struct ThreadListRow: View {
     }
 }
 
+private extension ThreadSummary {
+    // 展开后仅在最后一份邮件下方画分隔线。
+    var endsListGroup: Bool {
+        if isChild, let position = similarPosition { return position.index == position.count }
+        return !isExpanded
+    }
+}
+
 /// 会话列表的单行（仿 Mail：发件人加粗、主题、摘要、时间、未读点）。
 struct ThreadRow: View {
     let summary: ThreadSummary
     var labelMap: [String: GmailLabel] = [:]
-    /// 聚合视图里标识来源账号（单账号视图为 nil，不显示）。
+    /// 单封与展开的子行使用各自的账号头像，汇总行使用叠放头像。
     var accountBadge: Account?
     var avatarReloadToken: Int = 0
 
@@ -742,17 +778,33 @@ struct ThreadRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            // 多账号混排时，行左缘一道账号代表色的竖条，扫一眼就能把不同来源的邮件分开。
-            // 单账号视图（accountBadge 为 nil）不画，颜色留给真需要区分的时候。
-            // 竖条只跟着行内容走、一封一段：试过画在行底连成整条，视觉上反而不如分段的清爽。
-            if let account = accountBadge {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(account.avatarColor)
-                    .frame(width: 3)
-                    .frame(maxHeight: .infinity)
-                    .padding(.trailing, -4)
+        if summary.isChild {
+            HStack(spacing: 7) {
+                if let accountBadge {
+                    AccountAvatar(account: accountBadge, size: 18, reloadToken: avatarReloadToken)
+                }
+                Text(verbatim: summary.accountID)
+                    .fontWeight(summary.isUnread ? .semibold : .regular)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 2)
+                if summary.isUnread { Circle().fill(Color.accentColor).frame(width: 6, height: 6) }
+                if summary.isStarred { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                if let position = summary.similarPosition {
+                    Text("#\(position.index)").monospacedDigit().foregroundStyle(.secondary)
+                }
+                Text(DateText.listRow(summary.date)).foregroundStyle(.secondary)
             }
+            .font(.caption)
+            .padding(.leading, 32)
+            .padding(.vertical, 5)
+            .help(summary.accountID)
+        } else {
+            mailRow
+        }
+    }
+
+    private var mailRow: some View {
+        HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(summary.isUnread ? Color.accentColor : Color.clear)
                 .frame(width: 8, height: 8)
@@ -774,10 +826,6 @@ struct ThreadRow: View {
                     Text(DateText.listRow(summary.date))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    if let account = accountBadge {
-                        AccountAvatar(account: account, size: 12, reloadToken: avatarReloadToken)
-                            .help(account.email)
-                    }
                 }
                 HStack(spacing: 4) {
                     if summary.isStarred {
@@ -790,16 +838,35 @@ struct ThreadRow: View {
                         Image(systemName: "paperclip").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
-                Text(summary.snippet)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                Group {
+                    if let copies = summary.copies {
+                        CopyDisclosure(summary: summary, copies: copies, reloadToken: avatarReloadToken)
+                    } else {
+                        HStack(spacing: 6) {
+                            if let accountBadge {
+                                AccountAvatar(account: accountBadge, size: 16, reloadToken: avatarReloadToken)
+                            }
+                            Text(verbatim: summary.accountID)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .foregroundStyle(.secondary)
+                        .help(summary.accountID)
+                    }
+                }
+                .font(.caption)
+                .padding(.vertical, 2)
+                if !summary.snippet.isEmpty {
+                    Text(summary.snippet)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
                 if !labels.isEmpty {
                     labelChips
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 
     /// 标签 chip 行：最多显示 3 个，超出用 +N。
@@ -826,4 +893,45 @@ struct ThreadRow: View {
         .padding(.top, 1)
     }
 
+}
+
+private struct CopyDisclosure: View {
+    let summary: ThreadSummary
+    let copies: [SelectedThread]
+    let reloadToken: Int
+    @EnvironmentObject private var appState: AppState
+    @State private var hovered = false
+
+    var body: some View {
+        let ids = copies.map(\.accountID).reduce(into: [String]()) { ids, id in
+            if !ids.contains(id) { ids.append(id) }
+        }
+        let accounts = ids.compactMap { id in appState.accounts.first { $0.id == id } }
+        Button {
+            ThreadRowCoordinator.shared.toggleGroup(summary.key)
+        } label: {
+            HStack(spacing: 6) {
+                HStack(spacing: -4) {
+                    ForEach(accounts.prefix(3)) { account in
+                        AccountAvatar(account: account, size: 16, reloadToken: reloadToken)
+                            .overlay(Circle().stroke(.background, lineWidth: 1))
+                    }
+                }
+                Text("\(ids.count) 个账号 · \(copies.count) 份")
+                    .monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(summary.isExpanded ? 90 : 0))
+                    .animation(.easeOut(duration: 0.15), value: summary.isExpanded)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(hovered ? .primary : .secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(ids.joined(separator: "\n"))
+        .accessibilityLabel(summary.isExpanded ? "收起相似邮件" : "展开相似邮件")
+        .accessibilityValue(ids.joined(separator: "、"))
+    }
 }

@@ -359,6 +359,16 @@ struct MailboxSelection: Hashable {
 struct SelectedThread: Hashable, Codable {
     let accountID: String
     let threadID: String
+    // 汇总行与第一份邮件共用预览地址，但选择身份和操作范围不同。
+    var copies: [SelectedThread]? = nil
+    var targets: [SelectedThread] { copies ?? [self] }
+}
+
+extension Collection where Element == SelectedThread {
+    var concreteThreads: [SelectedThread] {
+        var seen = Set<SelectedThread>()
+        return flatMap(\.targets).filter { seen.insert($0).inserted }
+    }
 }
 
 /// 标签编辑目标：`label` 为 nil 表示在该账号下新建标签。

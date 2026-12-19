@@ -106,7 +106,6 @@ private struct AccountRow: View {
     }
 
     /// 代表色：第一格是「自动」（按邮箱推导的色，带 A 字），后面是一排系统色。
-    /// 多账号混在一个列表里时，每行左侧按这个色画一道竖条。
     private var colorSwatches: some View {
         HStack(spacing: 6) {
             swatch(hex: nil, fill: account.derivedColor)

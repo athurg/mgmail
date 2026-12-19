@@ -19,12 +19,13 @@ struct ThreadRowItem: Identifiable {
     /// 身份是个现成的值，不拼字符串：List 每次比对都要把所有行的 id 取一遍。
     struct ID: Hashable {
         let key: SelectedThread
+        let isChild: Bool
         let hasChips: Bool
     }
 
     let summary: ThreadSummary
     let hasChips: Bool
-    var id: ID { ID(key: summary.key, hasChips: hasChips) }
+    var id: ID { ID(key: summary.key, isChild: summary.isChild, hasChips: hasChips) }
 }
 
 @MainActor
@@ -120,7 +121,7 @@ final class ThreadRowCoordinator: ObservableObject {
         if selection.count == 1, let only = selection.first {
             // 只选了一封（绝大多数时候）：从头找到它就停。倒着找的话，
             // 看的是列表顶上那几封时，每次布局都要把整张列表从尾巴扫到头。
-            index = summaries.firstIndex { $0.id == only.threadID && $0.accountID == only.accountID }
+            index = summaries.firstIndex { $0.key == only }
         } else {
             index = summaries.indices.last(where: { selection.contains(summaries[$0].key) })
         }
@@ -133,9 +134,17 @@ final class ThreadRowCoordinator: ObservableObject {
     /// 行上手势/菜单的作用对象：若该行属于当前多选，则作用于整组，否则仅该行。
     func targets(_ summary: ThreadSummary) -> [SelectedThread] {
         if appState.selectedThreads.count > 1, appState.selectedThreads.contains(summary.key) {
-            return Array(appState.selectedThreads)
+            return appState.selectedThreads.concreteThreads
         }
-        return [summary.key]
+        return summary.key.targets
+    }
+
+    func toggleGroup(_ key: SelectedThread) {
+        guard let copies = key.copies else { return }
+        if !appState.selectedThreads.isDisjoint(with: copies) {
+            appState.selectedThreads = appState.selectedThreads.subtracting(copies).union([key])
+        }
+        model.toggleGroup(key)
     }
 
     // MARK: - 行操作
@@ -154,7 +163,7 @@ final class ThreadRowCoordinator: ObservableObject {
 
     /// 右键菜单里勾/去一个标签（作用于整组多选或单行）。
     func toggleLabel(_ labelID: String, on summary: ThreadSummary, currentlyOn: Bool) {
-        let keys = targets(summary)
+        let keys = targets(summary).filter { $0.accountID == summary.accountID }
         Task { await model.mutateMany(keys, add: currentlyOn ? [] : [labelID],
                                       remove: currentlyOn ? [labelID] : []) }
     }
@@ -190,7 +199,8 @@ final class ThreadRowCoordinator: ObservableObject {
     /// 列表末尾还有一行「已回溯至 …」的页脚，它的行号越界，正好被这里挡掉。
     func openInWindow(rowAt row: Int, in model: ThreadListModel) {
         guard model.summaries.indices.contains(row) else { return }
-        openInWindow(model.summaries[row].key)
+        let key = model.summaries[row].key
+        if key.copies != nil { toggleGroup(key) } else { openInWindow(key) }
     }
 
     // MARK: - 批量执行（含删除/归档后自动选中下一封）
@@ -200,7 +210,7 @@ final class ThreadRowCoordinator: ObservableObject {
     // 也不会去归档一封根本不在收件箱的。
 
     func performTrash(_ keys: [SelectedThread]) {
-        let targets = keys.filter { model.placement(of: $0).canTrash }
+        let targets = keys.concreteThreads.filter { model.placement(of: $0).canTrash }
         guard !targets.isEmpty else { return }
         let advance = advanceSelectionIfNeeded(removing: targets)
         Task { await model.trashMany(targets) }
@@ -208,7 +218,7 @@ final class ThreadRowCoordinator: ObservableObject {
     }
 
     func performArchive(_ keys: [SelectedThread]) {
-        let targets = keys.filter { model.placement(of: $0).canArchive }
+        let targets = keys.concreteThreads.filter { model.placement(of: $0).canArchive }
         guard !targets.isEmpty else { return }
         let leaving = targets.filter { !model.remainsVisible($0, remove: ["INBOX"]) }
         let advance = advanceSelectionIfNeeded(removing: leaving)
@@ -217,7 +227,7 @@ final class ThreadRowCoordinator: ObservableObject {
     }
 
     func performMoveToInbox(_ keys: [SelectedThread]) {
-        let targets = keys.filter { model.placement(of: $0).canMoveToInbox }
+        let targets = keys.concreteThreads.filter { model.placement(of: $0).canMoveToInbox }
         guard !targets.isEmpty else { return }
         let leaving = targets.filter {
             !model.remainsVisible($0, add: MailPlacement.inboxAdd,
@@ -229,16 +239,19 @@ final class ThreadRowCoordinator: ObservableObject {
     }
 
     func markRead(_ keys: [SelectedThread]) {
-        Task { await model.mutateMany(keys, remove: ["UNREAD"]) }
+        Task { await model.mutateMany(keys.concreteThreads, remove: ["UNREAD"]) }
     }
 
     func star(_ keys: [SelectedThread]) {
-        Task { await model.mutateMany(keys, add: ["STARRED"]) }
+        Task { await model.mutateMany(keys.concreteThreads, add: ["STARRED"]) }
     }
 
     /// 若删除/归档影响了当前选择，计算应自动选中的下一封（否则返回 nil 表示不改选择）。
     private func advanceSelectionIfNeeded(removing keys: [SelectedThread]) -> SelectedThread?? {
-        let keySet = Set(keys)
+        var keySet = Set(keys)
+        for row in model.summaries {
+            if let copies = row.copies, copies.allSatisfy(keySet.contains) { keySet.insert(row.key) }
+        }
         guard !keySet.isDisjoint(with: appState.selectedThreads) else { return .none } // 不影响选择
         // 找被删项在列表中的最大下标，选其后第一个未被删的；没有则选其前一个
         let list = model.summaries
@@ -273,6 +286,7 @@ final class ThreadRowCoordinator: ObservableObject {
     /// 刻意不看多选（不走 `targets`）——那会让每次改选中都要重算所有行。
     func labelDropAffinity(_ summary: ThreadSummary) -> DropAffinity {
         guard let account = DragMonitor.shared.draggingLabelAccount else { return .neutral }
+        guard summary.copies == nil else { return .disabled }
         return summary.accountID == account ? .enabled : .disabled
     }
 

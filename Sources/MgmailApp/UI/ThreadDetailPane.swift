@@ -14,6 +14,7 @@ struct ThreadDetailPane: View {
     /// 操作按钮摆哪儿。主窗口的标题栏藏了，主题和按钮固定在面板头（参考 Telegram 的聊天头）；
     /// 独立阅读窗口有自己那套悬停才现身的标题栏按钮，正文里只把主题当第一行。
     var pinnedHeader = false
+    var group: [SelectedThread]?
 
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var mailStore: MailStore
@@ -33,6 +34,17 @@ struct ThreadDetailPane: View {
         VStack(spacing: 0) {
             if pinnedHeader, !model.messages.isEmpty {
                 panelHeader
+                if let group {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.on.square")
+                        Text("共 \(group.count) 份 · 预览来自 \(group.first?.accountID ?? "")")
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text("操作应用于全部").fontWeight(.medium)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.bottom, 10)
+                }
             }
             messageList
         }
@@ -60,7 +72,11 @@ struct ThreadDetailPane: View {
                 .lineLimit(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            actionButtons
+            if let group {
+                GroupActions(copies: group, conversation: model.conversation)
+            } else {
+                actionButtons
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -157,7 +173,8 @@ struct ThreadDetailPane: View {
                         threadSubject: model.subject,
                         isExpanded: expanded.contains(message.id),
                         isUnread: model.isUnread(message.id),
-                        showsExportButton: !pinnedHeader || model.messages.count > 1,
+                        isGroupPreview: group != nil,
+                        showsExportButton: group == nil && (!pinnedHeader || model.messages.count > 1),
                         onExport: { export(message) },
                         onToggle: { toggle(message.id) }
                     )
@@ -211,5 +228,51 @@ struct ThreadDetailPane: View {
         if msgs.count == 1 { expanded = [msgs[0].id]; return }
         let unread = msgs.filter { model.isUnread($0.id) }.map(\.id)
         expanded = unread.isEmpty ? Set([msgs.last!.id]) : Set(unread)
+    }
+}
+
+/// 汇总预览只展示所有副本都支持的动作。状态混合时，先统一为已读、已加星。
+private struct GroupActions: View {
+    let copies: [SelectedThread]
+    let conversation: Bool
+    @EnvironmentObject private var store: MailStore
+    private var rows: ThreadRowCoordinator { .shared }
+
+    var body: some View {
+        let labels = copies.map {
+            store.labels(account: $0.accountID, threadID: $0.threadID, conversation: conversation)
+        }
+        let placements = Set(labels.map { MailPlacement(labels: $0) })
+        let unread = labels.contains { $0.contains("UNREAD") }
+        let starred = labels.allSatisfy { $0.contains("STARRED") }
+        HStack(spacing: 14) {
+            if placements.allSatisfy(\.canArchive) {
+                Button { rows.performArchive(copies) } label: { Image(systemName: "archivebox") }
+                    .help("全部归档")
+            } else if placements.allSatisfy(\.canMoveToInbox) {
+                Button { rows.performMoveToInbox(copies) } label: { Image(systemName: "tray.and.arrow.down") }
+                    .help("全部移回收件箱")
+            }
+            Button { change("UNREAD", enabled: !unread) } label: {
+                Image(systemName: unread ? "envelope.open" : "envelope.badge")
+            }.help(unread ? "全部标为已读" : "全部标为未读")
+            Button { change("STARRED", enabled: !starred) } label: {
+                Image(systemName: starred ? "star.fill" : "star")
+                    .foregroundStyle(starred ? .yellow : .secondary)
+            }.help(starred ? "全部取消星标" : "全部加星标")
+            if placements.allSatisfy(\.canTrash) {
+                Divider().frame(height: 14)
+                Button(role: .destructive) { rows.performTrash(copies) } label: {
+                    Image(systemName: "trash")
+                }.help("将全部 \(copies.count) 份移入废纸篓").keyboardShortcut(.delete, modifiers: .command)
+            }
+        }
+        .font(.system(size: 14))
+        .buttonStyle(.borderless)
+        .fixedSize()
+    }
+
+    private func change(_ label: String, enabled: Bool) {
+        Task { await rows.model.mutateMany(copies, add: enabled ? [label] : [], remove: enabled ? [] : [label]) }
     }
 }

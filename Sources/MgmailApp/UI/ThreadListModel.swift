@@ -4,14 +4,16 @@ import Combine
 /// 会话列表中的一行。
 ///
 /// 这是个**派生**出来的东西：由池子里的邮件按当前显示方式算出来，自己不持有任何状态。
-struct ThreadSummary: Identifiable, Hashable {
+struct ThreadSummary: Identifiable, Hashable, SimilarMailRow {
+    let fromEmail: String
+    var similarPosition: SimilarMailPosition?
     let id: String
     let from: String
     let subject: String
     let snippet: String
     let date: Date?
-    let isUnread: Bool
-    let isStarred: Bool
+    var isUnread: Bool
+    var isStarred: Bool
     let hasAttachment: Bool
     let messageCount: Int
     /// 会话涉及的全部 labelId（并集），渲染时过滤出用户标签。
@@ -20,11 +22,15 @@ struct ThreadSummary: Identifiable, Hashable {
     var accountID: String = ""
 
     /// 选择用的 key。
-    var key: SelectedThread { SelectedThread(accountID: accountID, threadID: id) }
+    var copies: [SelectedThread]?
+    var isExpanded = false
+    var key: SelectedThread { SelectedThread(accountID: accountID, threadID: id, copies: copies) }
+    var isChild: Bool { similarPosition != nil && copies == nil }
 
     /// 单封邮件即一行（不按会话显示时）。
     init(message: PooledMessage, account: String) {
         id = message.id
+        fromEmail = message.fromEmail
         from = message.from
         subject = message.subject
         snippet = message.snippet
@@ -43,6 +49,7 @@ struct ThreadSummary: Identifiable, Hashable {
     init?(thread: String, messages: [PooledMessage], account: String) {
         guard let last = messages.last else { return nil }
         id = thread
+        fromEmail = last.fromEmail
         from = last.from
         subject = last.subject
         snippet = last.snippet
@@ -101,6 +108,39 @@ final class ThreadListModel: ObservableObject {
     @Published private(set) var summaries: [ThreadSummary] = [] {
         didSet { summariesVersion &+= 1 }
     }
+    private var groupedRows: [ThreadSummary] = []
+    private var expanded = Set<SelectedThread>()
+
+    func toggleGroup(_ key: SelectedThread) {
+        guard key.copies != nil else { return }
+        if !expanded.insert(key).inserted { expanded.remove(key) }
+        updateVisibleRows()
+    }
+
+    /// 展开只改变列表投影，邮件池和操作使用的实际 ID 不变。
+    private func updateVisibleRows() {
+        var visible: [ThreadSummary] = []
+        var retained = Set<SelectedThread>()
+        for (i, row) in groupedRows.enumerated() {
+            guard let position = row.similarPosition else { visible.append(row); continue }
+            guard position.index == 1 else { continue }
+            let members = groupedRows[i..<(i + position.count)]
+            var header = row
+            header.copies = members.map(\.key)
+            header.labelIds = []
+            header.isUnread = members.contains(where: \.isUnread)
+            header.isStarred = members.allSatisfy(\.isStarred)
+            header.isExpanded = expanded.contains(header.key)
+            visible.append(header)
+            if header.isExpanded {
+                retained.insert(header.key)
+                visible.append(contentsOf: members)
+            }
+        }
+        expanded = retained
+        summaries = visible
+    }
+
     @Published var loadError: String?
 
     /// `summaries` 每换一次加一。视图那边拿它当缓存的钥匙（见 `ThreadRowCoordinator.rowItems`）：
@@ -210,7 +250,7 @@ final class ThreadListModel: ObservableObject {
         recomputeTask?.cancel()
         recomputeTask = nil
         lastRecompute = .now
-        guard let store else { summaries = []; return }
+        guard let store else { groupedRows = []; updateVisibleRows(); return }
         var rows: [ThreadSummary] = []
         for account in accounts {
             let all = store.messages(account: account)
@@ -224,14 +264,15 @@ final class ThreadListModel: ObservableObject {
                 rows += all.compactMap { row(message: $0, account: account) }
             }
         }
-        summaries = rows.sorted(by: Self.precedes)
+        groupedRows = groupSimilarMail(rows.sorted(by: Self.precedes))
+        updateVisibleRows()
     }
 
     /// 只有几封邮件的标签变了：把它们所在的那几行改掉，其余的不动。
     ///
     /// 结果必须和整份重算一模一样，所以一行该不该在、长什么样，和 `recompute` 问的是
     /// 同一对函数（`row(message:)` / `row(thread:)`）。标签变动不改邮件的时间，
-    /// 原来就在列表里的行位置不变；新进来的按时间插到该在的地方。
+    /// 只改状态时保留组内位置。增删行时先恢复时间顺序，再按可见行重新分组。
     private func patch(account: String, ids: [String]) {
         guard let store else { return }
         // 这几封邮件各自落在哪一行（会话模式下几封可能是同一串）
@@ -241,8 +282,9 @@ final class ThreadListModel: ObservableObject {
             if !rowIDs.contains(rowID) { rowIDs.append(rowID) }
         }
 
-        var rows = summaries
+        var rows = groupedRows
         var changed = false
+        var regroup = false
         for rowID in rowIDs {
             let fresh: ThreadSummary?
             if conversation {
@@ -257,16 +299,22 @@ final class ThreadListModel: ObservableObject {
             case (nil, nil):
                 continue
             case (let index?, nil):
+                regroup = regroup || rows[index].similarPosition != nil
                 rows.remove(at: index)
-            case (let index?, let fresh?):
+            case (let index?, var fresh?):
+                fresh.similarPosition = rows[index].similarPosition
                 guard rows[index] != fresh else { continue }
                 rows[index] = fresh
             case (nil, let fresh?):
-                rows.insert(fresh, at: Self.insertionIndex(for: fresh, in: rows))
+                regroup = true
+                rows.append(fresh)
             }
             changed = true
         }
-        if changed { summaries = rows }
+        if changed {
+            groupedRows = regroup ? groupSimilarMail(rows.sorted(by: Self.precedes)) : rows
+            updateVisibleRows()
+        }
     }
 
     /// 这封邮件在当前列表里是哪一行；不该出现（不在这个邮箱、没命中搜索、被过滤掉）则为 nil。
@@ -304,17 +352,6 @@ final class ThreadListModel: ObservableObject {
         if x != y { return x > y }
         if a.id != b.id { return a.id > b.id }
         return a.accountID > b.accountID
-    }
-
-    /// 新的一行该插在已经排好的列表的哪儿（二分）。
-    private static func insertionIndex(for row: ThreadSummary, in rows: [ThreadSummary]) -> Int {
-        var low = 0
-        var high = rows.count
-        while low < high {
-            let mid = (low + high) / 2
-            if precedes(rows[mid], row) { low = mid + 1 } else { high = mid }
-        }
-        return low
     }
 
     /// 一行对应池子里的哪些邮件：会话模式下是整串，否则就它自己。
