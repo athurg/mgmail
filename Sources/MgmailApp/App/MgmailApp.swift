@@ -105,6 +105,7 @@ struct MgmailApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NotificationRouter.shared.install()
+        UpdateInstaller.acknowledgeLaunch()
     }
 
     /// 点 Dock 图标：一扇窗都没开着时自己开主窗口（SwiftUI 在这儿不会补开，原因见 `MainWindow`）。
@@ -278,6 +279,7 @@ struct RootView: View {
             NotificationActionHandler.shared.store = mailStore
             // 更新弹窗里点了「下载并安装」要把设置窗口开到「更新」页，开窗口的钥匙只有视图环境里有
             UpdateChecker.shared.openSettings = { openSettings() }
+            Task { await UpdateChecker.shared.resumeIfNeeded() }
             sync.start(accounts: { appState.accounts.map(\.id) }, perform: { account in
                 await MailRefresh.account(account, labels: labelStore, mail: mailStore, colors: false)
             }, afterEach: {
@@ -310,7 +312,7 @@ struct RootView: View {
         // 推迟一拍：列表要先按新的 selection 重算，选中项才落得住
         let rowID = conversationView ? threadID : messageID
         Task { @MainActor in
-            appState.selectedThreads = [SelectedThread(accountID: route.account, threadID: rowID)]
+            appState.notificationTarget = SelectedThread(accountID: route.account, threadID: rowID)
         }
     }
 }

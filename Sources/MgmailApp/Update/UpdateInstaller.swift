@@ -4,6 +4,7 @@ import Foundation
 
 /// 更新过程里的错误，界面上原样给用户看。
 enum UpdateError: LocalizedError {
+    case invalid(String)
     case badResponse(Int?)
     case checksumMismatch
     case commandFailed(String, String)
@@ -13,6 +14,7 @@ enum UpdateError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .invalid(let message): return message
         case .badResponse(let code):
             return code.map { "服务器返回 \($0)" } ?? "服务器没有正常响应"
         case .checksumMismatch:
@@ -38,21 +40,37 @@ enum UpdateInstaller {
         GoogleConfig.supportDirectory.appendingPathComponent("updates", isDirectory: true)
     }
 
-    /// 上次没装完的残留一律清掉。安装包对不上正在跑的版本时留着也没用，重下一次很便宜。
-    static func cleanStaging() {
-        try? FileManager.default.removeItem(at: stagingDirectory)
+    struct Pending: Codable {
+        let manifest: UpdateManifest
+        let channel: UpdateChannel
+        let id: UUID
+
+        var directory: URL { stagingDirectory.appendingPathComponent(id.uuidString) }
+        var zip: URL { directory.appendingPathComponent("Mgmail.zip") }
+        static var receipt: URL { stagingDirectory.appendingPathComponent("pending.json") }
+
+        func save() throws {
+            try JSONEncoder().encode(self).write(to: Self.receipt, options: .atomic)
+        }
+
+        static func load() -> Pending? {
+            guard let data = try? Data(contentsOf: receipt) else { return nil }
+            return try? JSONDecoder().decode(Self.self, from: data)
+        }
     }
 
-    /// 下载安装包并解出 `Mgmail.app`，返回解出来的那个 bundle。
-    ///
-    /// 边下边算 SHA-256，下完对不上 manifest 就作废——下载走的是 GitHub 的 CDN，
-    /// 中途截断或缓存了半截文件都可能发生，而一个坏掉的 .app 换上去应用就起不来了。
-    static func download(_ manifest: UpdateManifest, from url: URL,
-                         progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    static func discardPending() {
+        if let item = Pending.load() { try? FileManager.default.removeItem(at: item.directory) }
+        try? FileManager.default.removeItem(at: Pending.receipt)
+    }
+
+    static func download(_ item: Pending, from url: URL,
+                         progress: @escaping @Sendable (Double) -> Void) async throws {
+        let manifest = item.manifest
         let fm = FileManager.default
-        cleanStaging()
-        try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-        let zip = stagingDirectory.appendingPathComponent(manifest.asset)
+        try Task.checkCancellation()
+        try fm.createDirectory(at: item.directory, withIntermediateDirectories: true)
+        let zip = item.zip
 
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -90,57 +108,135 @@ enum UpdateInstaller {
         guard digest == manifest.sha256.lowercased() else { throw UpdateError.checksumMismatch }
 
         // 用 ditto 解包：zip 是 ditto 打的（带 macOS 元数据），别的解包器未必还原得出签名
-        let unpacked = stagingDirectory.appendingPathComponent("unpacked", isDirectory: true)
-        try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path])
-        let app = unpacked.appendingPathComponent("Mgmail.app")
-        guard fm.fileExists(atPath: app.path) else { throw UpdateError.bundleMissing }
-        // 解出来的得是公告的那一版：滚动覆盖的开发版 Release 恰好在两次发布之间被读到时，
-        // manifest 和 zip 可能一新一旧
-        let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        guard build == String(manifest.build) else {
-            throw UpdateError.versionMismatch(expected: manifest.build, got: build)
+        guard received == manifest.size else { throw UpdateError.checksumMismatch }
+        try Task.checkCancellation()
+        _ = try unpack(item)
+    }
+
+    static func unpack(_ item: Pending) throws -> URL {
+        let manifest = item.manifest
+        let data = try Data(contentsOf: item.zip, options: .mappedIfSafe)
+        guard data.count == manifest.size,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == manifest.sha256.lowercased()
+        else { throw UpdateError.checksumMismatch }
+        let unpacked = item.directory.appendingPathComponent("unpacked", isDirectory: true)
+        if FileManager.default.fileExists(atPath: unpacked.path) {
+            try FileManager.default.removeItem(at: unpacked)
         }
-        // 去掉隔离属性，否则 Gatekeeper 会拦一个没经过公证的包
-        try? run("/usr/bin/xattr", ["-cr", app.path])
+        try run("/usr/bin/ditto", ["-x", "-k", item.zip.path, unpacked.path])
+        let app = unpacked.appendingPathComponent("Mgmail.app")
+        try validateBundle(app, manifest: manifest)
         return app
     }
 
-    /// 把解好的新包换到正在运行的这一份的位置上。
-    ///
-    /// 先把旧包挪开再把新包挪进来，两步都是同一卷上的改名，几乎不会失败；
-    /// 第二步真失败了就把旧包挪回去，应用照旧能用。正在运行的进程不受影响——
-    /// 它打开的文件还在，只是目录项换了名字；删掉也一样。
-    static func install(staged: URL, replacing current: URL) throws {
+    static func validateBundle(_ app: URL, manifest: UpdateManifest) throws {
+        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              info["CFBundleIdentifier"] as? String == "com.mgmail.app",
+              info["MgmailFlavor"] as? String == "release",
+              info["CFBundleExecutable"] as? String == "Mgmail",
+              info["CFBundleShortVersionString"] as? String == manifest.version else {
+            throw UpdateError.invalid("安装包的应用标识、类型或版本不符")
+        }
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        guard build == String(manifest.build) else {
+            throw UpdateError.versionMismatch(expected: manifest.build, got: build)
+        }
+        guard let minimum = info["LSMinimumSystemVersion"] as? String, UpdatePolicy.supports(minimum) else {
+            throw UpdateError.invalid("安装包不支持当前 macOS 版本")
+        }
+        let binary = app.appendingPathComponent("Contents/MacOS/Mgmail")
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw UpdateError.bundleMissing }
+        // 直接读 FAT 头，用户机器无需安装 Xcode 命令行工具。
+        let data = try Data(contentsOf: binary, options: .mappedIfSafe)
+        guard universal(data) else { throw UpdateError.invalid("安装包缺少 Intel 或 Apple Silicon 架构") }
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--all-architectures", app.path])
+    }
+
+    static func universal(_ data: Data) -> Bool {
+        func word(_ offset: Int) -> UInt32 {
+            data.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) }
+        }
+        guard data.count >= 8, word(0) == 0xcafebabe || word(0) == 0xcafebabf else { return false }
+        let stride = word(0) == 0xcafebabe ? 20 : 32
+        let count = Int(word(4))
+        guard count <= (data.count - 8) / stride else { return false }
+        let types = Set((0..<count).map { word(8 + stride * $0) })
+        return types.contains(0x01000007) && types.contains(0x0100000c)
+    }
+
+    // 新旧包位于同一目录，交换失败时原路径仍然可用。
+    static func swap(_ current: URL, _ backup: URL) throws {
+        guard renamex_np(current.path, backup.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    static func install(_ item: Pending, replacing current: URL) throws {
         let fm = FileManager.default
         let parent = current.deletingLastPathComponent()
         guard fm.isWritableFile(atPath: parent.path) else { throw UpdateError.notWritable(parent.path) }
-        let retired = parent.appendingPathComponent(".\(current.lastPathComponent).old-\(getpid())")
-        try? fm.removeItem(at: retired)
-        try fm.moveItem(at: current, to: retired)
+        let backup = parent.appendingPathComponent(".Mgmail-backup-\(UUID().uuidString)")
+        let staged = try unpack(item)
         do {
-            try fm.moveItem(at: staged, to: current)
+            try fm.copyItem(at: staged, to: backup)
+            try run("/usr/bin/xattr", ["-cr", backup.path])
+            try validateBundle(backup, manifest: item.manifest)
+            try swap(current, backup)
         } catch {
-            try? fm.moveItem(at: retired, to: current)
+            try? fm.removeItem(at: backup)
             throw error
         }
-        try? fm.removeItem(at: retired)
-        cleanStaging()
+        do {
+            try startMonitor(current: current, backup: backup)
+        } catch {
+            do { try swap(current, backup) } catch {
+                throw UpdateError.invalid("恢复旧版失败，备份保留在 \(backup.path)：\(error.localizedDescription)")
+            }
+            try? fm.removeItem(at: backup)
+            throw error
+        }
+        discardPending()
     }
 
-    /// 退出并以新包重新启动。
-    ///
-    /// 让一个 shell 等着本进程结束再 `open` 新包：自己 `open` 自己会被系统认成「已在运行」，
-    /// 只是把旧进程拉到前台。shell 没有控制终端，本进程退了它也不会跟着收到 SIGHUP。
-    @MainActor
-    static func relaunch(_ app: URL) {
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let script = "while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open \"$0\""
+    static func acknowledgeLaunch() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "--mgmail-update"), i + 1 < args.count,
+              let id = UUID(uuidString: args[i+1]) else { return }
+        try? Data().write(to: acknowledgement(id), options: .atomic)
+    }
+
+    private static func acknowledgement(_ id: UUID) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("mgmail-launched-" + id.uuidString)
+    }
+
+    // open -W 在应用退出后才结束。只有新进程完成启动才清理旧包。
+    static let monitorScript = #"""
+    while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+    /usr/bin/open -n -W "$2" --args --mgmail-update "$5" &
+    launcher=$!
+    while kill -0 "$launcher" 2>/dev/null && [ ! -f "$4" ]; do sleep 0.5; done
+    if [ -f "$4" ]; then
+        /bin/rm -f "$4"
+        /bin/rm -rf "$3"
+    elif /bin/mv "$2" "$3.failed"; then
+        if /bin/mv "$3" "$2"; then
+            /usr/bin/open "$2"
+        else
+            /bin/mv "$3.failed" "$2"
+            /usr/bin/logger "Mgmail rollback failed: $3"
+        fi
+    else
+        /usr/bin/logger "Mgmail backup retained: $3"
+    fi
+    """#
+
+    private static func startMonitor(current: URL, backup: URL) throws {
+        let id = UUID()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script, app.path]
-        try? process.run()
-        NSApp.terminate(nil)
+        process.arguments = ["-c", monitorScript, "mgmail-update", String(getpid()), current.path,
+                             backup.path, acknowledgement(id).path, id.uuidString]
+        try process.run()
     }
 
     private static func run(_ tool: String, _ arguments: [String]) throws {

@@ -27,7 +27,7 @@ struct UpdateManifest: Codable, Sendable, Equatable {
 }
 
 /// 跟哪条线：只跟 tag，还是 main 上每一次合并。
-enum UpdateChannel: String, CaseIterable, Identifiable, Sendable {
+enum UpdateChannel: String, Codable, CaseIterable, Identifiable, Sendable {
     case stable
     case dev
 

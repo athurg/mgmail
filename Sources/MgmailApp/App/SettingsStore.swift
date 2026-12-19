@@ -75,6 +75,7 @@ struct AppSettings: Codable, Equatable {
         var channel = UpdateChannel.stable.rawValue
         /// 用户点过「跳过此版本」的那个构建号，定时检查不再提它。
         var skippedBuild = 0
+        var skippedRelease: String?
     }
 }
 

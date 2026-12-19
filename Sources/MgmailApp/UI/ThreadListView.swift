@@ -28,6 +28,7 @@ struct ThreadListView: View {
     @State private var isFirstLoad = true
     /// 冷启动那次全账号刷新已经跑过了，后面切分组不该再来一遍。
     @State private var didColdStart = false
+    @State private var scrollTarget: SelectedThread?
     /// 离开某个邮箱时它的选中项。切回来时接着看原来那封，而不是从头再找。
     @State private var rememberedSelections: [MailboxSelection: Set<SelectedThread>] = [:]
 
@@ -169,6 +170,7 @@ struct ThreadListView: View {
         // 换邮箱就把搜索词丢掉：搜索是一次性的动作，而点侧栏是「换个地方看」。
         // 留着上一次的词，新邮箱看起来会是空的，而空的原因藏在上面那个小框里。
         .onChange(of: appState.selection) { _, _ in
+            if appState.selection?.labelID != "INBOX" { appState.notificationTarget = nil }
             guard !searchText.isEmpty else { return }
             clearSearch()
         }
@@ -195,7 +197,15 @@ struct ThreadListView: View {
             openWindow(id: RawSourceWindow.id,
                        value: RawSourceTarget(accountID: request.account, messageID: request.id))
         }
+        .onChange(of: appState.notificationTarget, initial: true) { _, target in
+            guard target != nil else { return }
+            searchText = ""
+            debouncedSearch = ""
+            readFilterRaw = ReadFilter.all.rawValue
+            revealNotification()
+        }
         .onChange(of: model.summariesVersion) { _, _ in
+            revealNotification()
             // 同步、过滤或单独归档可能改变组内成员。不能让旧工具栏继续操作已离组的邮件。
             let obsolete = appState.selectedThreads.filter { key in
                 key.copies != nil && !model.summaries.contains { $0.key == key }
@@ -221,6 +231,15 @@ struct ThreadListView: View {
                                           from: $0.from, subject: $0.subject, date: $0.date) }
             Task { @MainActor in appState.selectedInfos = infos }
         }
+    }
+
+    private func revealNotification() {
+        guard let target = appState.notificationTarget, readFilter == .all,
+              model.filter == .all, !model.isSearching, model.labelID == "INBOX" else { return }
+        guard model.reveal(target) else { return }
+        appState.notificationTarget = nil
+        appState.selectedThreads = [target]
+        scrollTarget = target
     }
 
     /// 新写一封信，发件人按 `AppState.composeAccount` 的规则挑（与菜单栏 ⌘N 同一套）。
@@ -312,7 +331,13 @@ struct ThreadListView: View {
                 Text(emptyHint)
             }
         } else {
-            list
+            ScrollViewReader { proxy in
+                list.onChange(of: scrollTarget, initial: true) { _, target in
+                    guard let target, let row = rows.rowItems().first(where: { $0.summary.key == target }) else { return }
+                    proxy.scrollTo(row.id, anchor: .center)
+                    scrollTarget = nil
+                }
+            }
         }
     }
 
@@ -408,6 +433,7 @@ struct ThreadListView: View {
             get: { appState.selectedThreads },
             set: { new in
                 guard new != appState.selectedThreads else { return }
+                if !new.isEmpty { appState.notificationTarget = nil }
                 appState.selectedThreads = new
             }
         )

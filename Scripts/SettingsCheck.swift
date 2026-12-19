@@ -78,6 +78,7 @@ struct SettingsCheck {
         full.notify.mutedAccounts = ["b@x.com"]
         full.update.channel = "dev"
         full.update.skippedBuild = 42
+        full.update.skippedRelease = "dev/1.21.0/66"
         if let data = try? JSONEncoder().encode(full) {
             expect((try? SettingsStore.decode(data)) == full, "编码再解码应还原")
         } else {

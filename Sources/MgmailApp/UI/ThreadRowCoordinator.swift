@@ -141,8 +141,9 @@ final class ThreadRowCoordinator: ObservableObject {
 
     func toggleGroup(_ key: SelectedThread) {
         guard let copies = key.copies else { return }
+        // 收起时清除隐藏的子行选择，不能把单封操作升级为整组操作。
         if !appState.selectedThreads.isDisjoint(with: copies) {
-            appState.selectedThreads = appState.selectedThreads.subtracting(copies).union([key])
+            appState.selectedThreads.subtract(copies)
         }
         model.toggleGroup(key)
     }

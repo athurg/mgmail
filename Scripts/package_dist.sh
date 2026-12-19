@@ -26,16 +26,15 @@ swift build -c release --arch arm64 >/dev/null
 ARM_BIN="$(swift build -c release --arch arm64 --show-bin-path)/$EXECUTABLE"
 
 BIN_PATH="$(mktemp -d)/$EXECUTABLE"
-if swift build -c release --arch x86_64 >/dev/null 2>&1; then
-  echo "==> 编译 x86_64 并用 lipo 合成通用二进制"
-  X86_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/$EXECUTABLE"
-  lipo -create "$ARM_BIN" "$X86_BIN" -output "$BIN_PATH"
-  ARCH_NOTE="通用二进制 ($(lipo -archs "$BIN_PATH"))"
-else
-  echo "   x86_64 编译失败，仅用 arm64"
-  cp "$ARM_BIN" "$BIN_PATH"
-  ARCH_NOTE="仅 arm64（Apple Silicon）"
-fi
+echo "==> 编译 x86_64 并用 lipo 合成通用二进制"
+swift build -c release --arch x86_64
+X86_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/$EXECUTABLE"
+lipo -create "$ARM_BIN" "$X86_BIN" -output "$BIN_PATH"
+ARCHS="$(lipo -archs "$BIN_PATH")"
+for arch in arm64 x86_64; do
+  [[ " $ARCHS " == *" $arch "* ]] || { echo "缺少架构 $arch"; exit 1; }
+done
+ARCH_NOTE="通用二进制 ($ARCHS)"
 
 echo "==> 组装 ${APP_DIR}（版本 ${SHORT_VERSION}，构建 ${BUILD_NUMBER}）"
 rm -rf "$APP_DIR"

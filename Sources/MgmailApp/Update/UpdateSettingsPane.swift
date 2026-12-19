@@ -105,11 +105,13 @@ struct UpdateSettingsPane: View {
             }
         case .ready(let manifest, _):
             HStack {
-                Text("\(manifest.appVersion.description) 已下载好，重新启动即完成安装。")
+                Text("\(manifest.appVersion.description) 已下载好，点击“重新启动”安装。")
                 Spacer()
-                Button("重新启动") { checker.installAndRelaunch() }
+                Button("重新启动") { Task { await checker.installAndRelaunch() } }
                     .keyboardShortcut(.defaultAction)
             }
+        case .installing:
+            ProgressView("正在核验并安装更新…").controlSize(.small)
         case .failed(let text):
             VStack(alignment: .leading, spacing: 6) {
                 Label(text, systemImage: "exclamationmark.triangle")

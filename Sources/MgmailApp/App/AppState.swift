@@ -34,6 +34,8 @@ final class AppState: ObservableObject {
     /// 当前侧栏选中的邮箱/标签。
     @Published var selection: MailboxSelection?
 
+    /// 等待邮件池恢复或分组展开后选中的通知目标。
+    @Published var notificationTarget: SelectedThread?
     /// 当前中栏选中的会话集合（支持多选批量操作）。
     @Published var selectedThreads: Set<SelectedThread> = []
 

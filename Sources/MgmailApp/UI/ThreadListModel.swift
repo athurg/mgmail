@@ -111,6 +111,15 @@ final class ThreadListModel: ObservableObject {
     private var groupedRows: [ThreadSummary] = []
     private var expanded = Set<SelectedThread>()
 
+    /// 通知始终指向具体邮件，等待同步拿到对应行后再展开。
+    func reveal(_ target: SelectedThread) -> Bool {
+        if let parent = summaries.first(where: { $0.copies?.contains(target) == true }),
+           !parent.isExpanded {
+            toggleGroup(parent.key)
+        }
+        return summaries.contains { $0.key == target }
+    }
+
     func toggleGroup(_ key: SelectedThread) {
         guard key.copies != nil else { return }
         if !expanded.insert(key).inserted { expanded.remove(key) }
