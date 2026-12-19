@@ -299,8 +299,8 @@ struct MessageCard: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
+            Button("长截图…", action: onExport)
             if !isGroupPreview {
-                Button("长截图…", action: onExport)
                 Button("查看原始邮件") {
                     openWindow(id: RawSourceWindow.id,
                                value: RawSourceTarget(accountID: account, messageID: message.id))

@@ -40,7 +40,7 @@ struct ThreadDetailPane: View {
                         Text("共 \(group.count) 份 · 预览来自 \(group.first?.accountID ?? "")")
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text("操作应用于全部").fontWeight(.medium)
+                        Text("状态变更应用于全部").fontWeight(.medium)
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 16).padding(.bottom, 10)
@@ -72,7 +72,17 @@ struct ThreadDetailPane: View {
                 .lineLimit(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if model.messages.count == 1, let message = model.messages.first {
+                Button { export(message) } label: {
+                    Image(systemName: "camera")
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 14))
+                .help(group == nil ? "长截图…" : "长截图（仅当前预览）…")
+                .accessibilityLabel("长截图")
+            }
             if let group {
+                Divider().frame(height: 14)
                 GroupActions(copies: group, conversation: model.conversation)
             } else {
                 actionButtons
@@ -86,12 +96,6 @@ struct ThreadDetailPane: View {
     /// 裸图标加细分隔线，不用 ControlGroup 的胶囊——那圈余量在面板头里显得笨。
     private var actionButtons: some View {
         HStack(spacing: 12) {
-            if model.messages.count == 1, let message = model.messages.first {
-                Button { export(message) } label: {
-                    Image(systemName: "camera")
-                }.help("长截图…").accessibilityLabel("长截图")
-            }
-
             Button { compose(.reply(all: false)) } label: {
                 Image(systemName: "arrowshape.turn.up.left")
             }.help("回复（⌘R）").keyboardShortcut("r", modifiers: .command)
@@ -174,7 +178,7 @@ struct ThreadDetailPane: View {
                         isExpanded: expanded.contains(message.id),
                         isUnread: model.isUnread(message.id),
                         isGroupPreview: group != nil,
-                        showsExportButton: group == nil && (!pinnedHeader || model.messages.count > 1),
+                        showsExportButton: !pinnedHeader || model.messages.count > 1,
                         onExport: { export(message) },
                         onToggle: { toggle(message.id) }
                     )
