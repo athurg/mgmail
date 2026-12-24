@@ -61,7 +61,8 @@ final class AppState: ObservableObject {
     @Published var selectedInfos: [SelectedThreadInfo] = []
 
     /// 是否正在进行登录授权。
-    @Published var isSigningIn = false
+    @Published private(set) var isSigningIn = false
+    @Published private(set) var loginLinkCopied = false
 
     /// 登录/运行期错误提示。
     @Published var errorMessage: String?
@@ -277,19 +278,45 @@ final class AppState: ObservableObject {
     /// 进行中的登录任务（便于取消放弃的登录）。
     private var signInTask: Task<Void, Never>?
 
-    /// 触发一次 OAuth 登录，成功后加入账户列表。再次调用会取消上一次未完成的登录并重新开始。
-    func addAccount() {
+    func cancelSignIn() {
+        signInTask?.cancel()
+        signInTask = nil
+        isSigningIn = false
+        loginLinkCopied = false
+    }
+
+    private func copyLoginLink(_ url: URL) throws {
+        try Task.checkCancellation()
+        let clipboard = NSPasteboard.general
+        clipboard.clearContents()
+        guard clipboard.setString(url.absoluteString, forType: .string) else {
+            throw OAuthError.copyFailed
+        }
+        loginLinkCopied = true
+    }
+
+    func addAccount(copyLink: Bool = false) {
         guard let config = GoogleConfig.load() else {
             errorMessage = OAuthError.missingConfig.errorDescription
             hasOAuthConfig = false
             return
         }
-        signInTask?.cancel() // 取消上一次未完成的登录（关闭旧回环服务器）
+        cancelSignIn()
         isSigningIn = true
         errorMessage = nil
         signInTask = Task {
+            defer {
+                if !Task.isCancelled {
+                    signInTask = nil
+                    isSigningIn = false
+                    loginLinkCopied = false
+                }
+            }
             do {
-                let result = try await OAuthClient(config: config).signIn()
+                let result = try await OAuthClient(config: config).signIn(
+                    copyLink: copyLink ? self.copyLoginLink : nil
+                )
+                try Task.checkCancellation()
                 // 存 refresh token 到本地文件，access token 到内存缓存
                 try TokenStore.saveRefreshToken(result.refreshToken, for: result.email)
                 await AuthManager.shared.store(result)
@@ -304,7 +331,6 @@ final class AppState: ObservableObject {
                 }
                 AccountStore.save(accounts)
                 selectDefaultInboxIfNeeded()
-                isSigningIn = false
 
                 // 下载头像并缓存（成功后刷新头像视图）
                 if let picture = result.pictureURL {
@@ -316,13 +342,11 @@ final class AppState: ObservableObject {
                     }
                 }
             } catch is CancellationError {
-                // 用户关闭窗口时复位，被新登录取代的旧任务不动状态。
-                if !Task.isCancelled { isSigningIn = false }
+                // 用户关闭窗口或取消登录。
             } catch {
                 // 仅当当前没有更新的登录在进行时才复位（避免旧任务超时后误清新任务的状态）
                 if !Task.isCancelled {
                     errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    isSigningIn = false
                 }
             }
         }

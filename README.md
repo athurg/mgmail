@@ -66,6 +66,8 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
    `~/Library/Application Support/Mgmail/oauth_client.json`
 6. 启动应用 → 「我已放好文件，重新检测」→「添加账户」→ 在独立的临时登录窗口中完成 Google 授权。
 
+如果登录页因 DNS 或连接错误无法加载，关闭登录窗口，在「设置 → 账号」点「复制登录链接」。在本机 Safari 按 ⇧⌘N 新建无痕窗口以隔离 Cookie，粘贴链接并打开。普通窗口会使用当前用户场景的 Cookie。网络恢复后按 ⌘R 刷新。请保持 Mgmail 运行，5 分钟内完成授权。取消登录、重新开始或超时后需要生成新链接。
+
 > 注意：同意屏幕处于「测试」状态时，Google 的 refresh token 约 7 天过期，届时需重新登录。
 
 ## 批量迁移账号到另一台 Mac

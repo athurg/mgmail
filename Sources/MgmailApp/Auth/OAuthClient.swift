@@ -6,6 +6,7 @@ enum OAuthError: LocalizedError {
     case missingConfig
     case loopbackFailed(String)
     case sessionUnavailable
+    case copyFailed
     case timeout
     case userDenied(String)
     case stateMismatch
@@ -20,6 +21,7 @@ enum OAuthError: LocalizedError {
             return "未找到 OAuth 配置文件。请把从 Google Cloud 下载的 oauth_client.json 放到 \(GoogleConfig.clientFileURL.path)"
         case .loopbackFailed(let m): return "本地回环服务器启动失败：\(m)"
         case .sessionUnavailable: return "无法打开独立登录窗口，请重试。"
+        case .copyFailed: return "无法复制登录链接，请重试。"
         case .timeout: return "授权超时，请重试。"
         case .userDenied(let m): return "授权被拒绝：\(m)"
         case .stateMismatch: return "安全校验失败（state 不匹配），请重试。"
@@ -52,7 +54,7 @@ struct OAuthClient {
     let config: GoogleConfig
 
     /// 完整登录流程：起回环服务器 → 打开浏览器 → 收 code → 换 token → 取邮箱。
-    func signIn() async throws -> SignInResult {
+    func signIn(copyLink: (@MainActor (URL) throws -> Void)? = nil) async throws -> SignInResult {
         let server = LoopbackServer()
         defer { server.stop() }
 
@@ -78,7 +80,14 @@ struct OAuthClient {
             throw OAuthError.loopbackFailed("无法构造授权 URL")
         }
 
-        let params = try await LoginWindow.authorize(authURL, server: server)
+        let params: [String: String]
+        if let copyLink {
+            // 用户在 Safari 中自行打开链接，刷新期间保留同一端口、state 和 PKCE。
+            try await copyLink(authURL)
+            params = try await server.waitForCallback()
+        } else {
+            params = try await LoginWindow.authorize(authURL, server: server)
+        }
         try Task.checkCancellation()
         if let err = params["error"] {
             throw OAuthError.userDenied(err)

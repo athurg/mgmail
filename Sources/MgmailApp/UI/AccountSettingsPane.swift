@@ -29,7 +29,11 @@ struct AccountSettingsPane: View {
                 Button {
                     appState.addAccount()
                 } label: {
-                    Label(appState.isSigningIn ? "登录中…（点击可重新开始）" : "添加账号", systemImage: "plus")
+                    Label(appState.isSigningIn ? "重新登录" : "添加账号", systemImage: "plus")
+                }
+                .disabled(!appState.hasOAuthConfig)
+                Button(appState.loginLinkCopied ? "生成新链接并复制" : "复制登录链接") {
+                    appState.addAccount(copyLink: true)
                 }
                 .disabled(!appState.hasOAuthConfig)
                 if !appState.isSigningIn {
@@ -45,6 +49,19 @@ struct AccountSettingsPane: View {
                     .disabled(!appState.hasOAuthConfig)
                 }
                 Spacer()
+                if appState.isSigningIn {
+                    ProgressView().controlSize(.small)
+                    Button("取消登录") { appState.cancelSignIn() }
+                }
+            }
+            if appState.loginLinkCopied {
+                Text("链接已复制。请在 5 分钟内粘贴到本机 Safari 地址栏。按 ⇧⌘N 新建无痕窗口可隔离 Cookie，加载失败时按 ⌘R 刷新。")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("登录页打不开？复制登录链接，在 Safari 中打开，网络恢复后按 ⌘R 刷新。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(20)
