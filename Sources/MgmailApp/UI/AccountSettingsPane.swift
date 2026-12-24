@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置窗口的「账号」页：改显示名、加备注、选代表色、移除账号、添加账号。
+/// 设置窗口的「账号」页：改显示名、加备注、选分组和代表色、移除账号、添加账号。
 struct AccountSettingsPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var mailStore: MailStore
@@ -114,6 +114,24 @@ private struct AccountRow: View {
                         set: { appState.setNote($0, for: account.id) }
                     ))
                     .textFieldStyle(.roundedBorder)
+                }
+                HStack(spacing: 8) {
+                    Text("分组").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
+                    Picker("所属分组", selection: Binding(
+                        get: { appState.profileID(ofAccount: account.email) ?? "" },
+                        set: { appState.assignAccount(account.email, toProfile: $0.isEmpty ? nil : $0) }
+                    )) {
+                        Text("未分组").tag("")
+                        ForEach(appState.profiles) { profile in
+                            Text(profile.name).tag(profile.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .disabled(appState.profiles.isEmpty)
+                    if appState.profiles.isEmpty {
+                        Text("点击左栏顶部的 ＋ 新建分组")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 HStack(alignment: .top, spacing: 8) {
                     Text("颜色").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)

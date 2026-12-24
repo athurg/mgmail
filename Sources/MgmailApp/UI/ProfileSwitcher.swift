@@ -8,11 +8,9 @@ import SwiftUI
 /// 报上去，侧栏拿它当自己的最小宽度——拖窄侧栏时标签就不会折起来。
 struct ProfileSwitcher: View {
     @EnvironmentObject private var appState: AppState
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage(SettingsKey.settingsTab) private var settingsTab = SettingsTab.accounts.rawValue
-    /// 正在重命名的分组 id（nil 表示无）。
+    @State private var editingName = false
     @State private var renaming: String?
-    @State private var renameText = ""
+    @State private var draftName = ""
     /// 正在被拖动的分组 id（用于降低源标签透明度）。
     @State private var draggingID: String?
     /// 当前拖放悬停的目标分组 id（用于画插入指示）。
@@ -45,16 +43,25 @@ struct ProfileSwitcher: View {
             appState.moveProfileToEnd(dragged)
             return true
         }
-        .alert("重命名分组", isPresented: Binding(
-            get: { renaming != nil }, set: { if !$0 { renaming = nil } }
-        )) {
-            TextField("分组名称", text: $renameText)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("保存") {
-                if let id = renaming { appState.renameProfile(id, to: renameText) }
-                renaming = nil
+        .alert(renaming == nil ? "新建分组" : "重命名分组", isPresented: $editingName) {
+            TextField("分组名称", text: $draftName)
+            Button("取消", role: .cancel) {}
+            Button(renaming == nil ? "创建" : "保存") {
+                if let id = renaming {
+                    appState.renameProfile(id, to: draftName)
+                } else {
+                    appState.addProfile(name: draftName)
+                }
             }
+            .disabled(draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private func editName(_ profile: Profile? = nil) {
+        renaming = profile?.id
+        draftName = profile?.name ?? ""
+        editingName = true
     }
 
     /// 内置「所有分组」：显示全部账号（含未分组），恒在最左，不可拖动/删除。
@@ -71,7 +78,7 @@ struct ProfileSwitcher: View {
             return true
         }
         .contextMenu {
-            Button("管理分组…") { openProfileSettings() }
+            Button("新建分组…") { editName() }
         }
     }
 
@@ -113,8 +120,7 @@ struct ProfileSwitcher: View {
         }
         .contextMenu {
             Button("重命名…") {
-                renameText = profile.name
-                renaming = profile.id
+                editName(profile)
             }
             Menu("颜色") {
                 ForEach(Profile.palette.indices, id: \.self) { i in
@@ -125,8 +131,6 @@ struct ProfileSwitcher: View {
                     }
                 }
             }
-            Divider()
-            Button("管理分组…") { openProfileSettings() }
             Divider()
             Button("删除分组", role: .destructive) { appState.deleteProfile(profile.id) }
         }
@@ -156,9 +160,7 @@ struct ProfileSwitcher: View {
 
     private var addButton: some View {
         Button {
-            let profile = appState.addProfile(name: "新分组")
-            renameText = profile.name
-            renaming = profile.id
+            editName()
         } label: {
             Image(systemName: "plus")
                 .font(.caption)
@@ -169,16 +171,7 @@ struct ProfileSwitcher: View {
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
         .help("新建分组")
-        .contextMenu {
-            Button("管理分组…") { openProfileSettings() }
-        }
         .reportRowWidth()
-    }
-
-    /// 打开设置窗口并切到「分组」页。
-    private func openProfileSettings() {
-        settingsTab = SettingsTab.profiles.rawValue
-        openSettings()
     }
 
     /// 从左往右拖时落到目标右侧，从右往左拖时落到左侧——符合直觉，且不必算落点坐标。

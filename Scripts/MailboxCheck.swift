@@ -27,6 +27,7 @@ struct MailboxCheck {
     }
 
     static func main() {
+        unreadCounts()
         normalMail()
         discardedMail()
         trashAndSpamThemselves()
@@ -40,6 +41,27 @@ struct MailboxCheck {
             for f in failures { print("  - \(f)") }
             exit(1)
         }
+    }
+
+    static func unreadCounts() {
+        let messages = [
+            ["INBOX", "STARRED", "Label_1", "UNREAD"],
+            ["INBOX", "CATEGORY_SOCIAL", "UNREAD"],
+            ["INBOX", "Label_1"],
+            ["Label_1", "UNREAD"],
+            ["SPAM", "INBOX", "Label_1", "UNREAD"],
+            ["TRASH", "STARRED", "UNREAD"]
+        ]
+        var counts = MailboxQuery.UnreadCounts()
+        for labels in messages { counts.adjust(labels, by: 1) }
+        for id in StandardMailbox.all.map(\.id) + ["Label_1", "CATEGORY_SOCIAL"] {
+            let expected = messages.filter { $0.contains("UNREAD") && belongs(id, $0) }.count
+            expect(counts[id] == expected, "\(id) 未读数与邮箱归属一致")
+        }
+        counts.adjust(messages[0], by: -1)
+        counts.adjust(["INBOX", "STARRED", "Label_1"], by: 1)
+        expect(counts["INBOX"] == 1 && counts["STARRED"] == 0 && counts["Label_1"] == 1,
+               "标记已读同时更新各邮箱的未读数")
     }
 
     // MARK: - 正常的信该在它该在的地方

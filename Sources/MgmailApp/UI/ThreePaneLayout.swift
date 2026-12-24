@@ -14,30 +14,27 @@ struct ThreePaneLayout<Sidebar: View, List: View, Detail: View>: View {
     @ViewBuilder var list: List
     @ViewBuilder var detail: Detail
 
-    /// 侧栏宽度的允许范围。下限取「分组标签不折行」所需的宽和 200 里大的那个，
-    /// 但不超过上限：分组名真长到一行塞不下 320，也只能折行，不能把侧栏撑到没边。
-    private var sidebarRange: ClosedRange<Double> {
-        let upper = 320.0
-        return min(max(200, appState.sidebarMinWidth), upper)...upper
-    }
-
     var body: some View {
-        HStack(spacing: 0) {
-            if !appState.sidebarHidden {
-                sidebar
-                    .frame(width: sidebarWidth)
-                PaneDivider(width: $sidebarWidth, range: sidebarRange)
+        GeometryReader { geometry in
+            // 正文至少保留 320pt，邮件列表可以先收窄到 280pt，优先让分组排成一行。
+            let available = geometry.size.width - 320
+            let sidebarMax = max(200, available - 280)
+            let sidebarMin = min(sidebarMax, max(200, ceil(appState.sidebarMinWidth)))
+            let visibleSidebar = appState.sidebarHidden ? 0 : min(sidebarMax, max(sidebarMin, sidebarWidth))
+            let listMax = max(280, min(520, available - visibleSidebar))
+            let visibleList = min(listMax, max(280, listWidth))
+
+            HStack(spacing: 0) {
+                if !appState.sidebarHidden {
+                    sidebar.frame(width: visibleSidebar)
+                    PaneDivider(width: $sidebarWidth, visibleWidth: visibleSidebar, range: sidebarMin...sidebarMax)
+                }
+                list.frame(width: visibleList)
+                PaneDivider(width: $listWidth, visibleWidth: visibleList, range: 280...listMax)
+                detail.frame(maxWidth: .infinity)
             }
-            list
-                .frame(width: listWidth)
-            PaneDivider(width: $listWidth, range: 280...520)
-            detail
-                .frame(maxWidth: .infinity)
-        }
-        .animation(.easeInOut(duration: 0.2), value: appState.sidebarHidden)
-        // 下限变了（新建了分组、启动后刚量出来）而侧栏比它窄，就把侧栏推宽到刚好不折行
-        .onChange(of: sidebarRange.lowerBound, initial: true) { _, lower in
-            if sidebarWidth < lower { sidebarWidth = lower }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.2), value: appState.sidebarHidden)
         }
     }
 }
@@ -46,6 +43,8 @@ struct ThreePaneLayout<Sidebar: View, List: View, Detail: View>: View {
 /// 鼠标移上去变左右箭头，拖动改左边那一栏的宽度。
 private struct PaneDivider: View {
     @Binding var width: Double
+    // 窗口缩放只影响实际显示宽度，拖动才更新保存的偏好。
+    let visibleWidth: Double
     let range: ClosedRange<Double>
     /// 拖动开始时的宽度；nil 表示没在拖。
     @State private var startWidth: Double?
@@ -67,8 +66,8 @@ private struct PaneDivider: View {
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .global)
                             .onChanged { value in
-                                if startWidth == nil { startWidth = width }
-                                width = min(max((startWidth ?? width) + value.translation.width,
+                                if startWidth == nil { startWidth = visibleWidth }
+                                width = min(max((startWidth ?? visibleWidth) + value.translation.width,
                                                 range.lowerBound), range.upperBound)
                             }
                             .onEnded { _ in

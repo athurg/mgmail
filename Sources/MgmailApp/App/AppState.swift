@@ -25,12 +25,6 @@ final class AppState: ObservableObject {
         return accounts.filter { members.contains($0.email) }
     }
 
-    /// 尚未归入任何分组的账号（仅在「全部」里可见）。
-    var ungroupedAccounts: [Account] {
-        let grouped = Set(profiles.flatMap(\.memberEmails))
-        return accounts.filter { !grouped.contains($0.email) }
-    }
-
     /// 当前侧栏选中的邮箱/标签。
     @Published var selection: MailboxSelection?
 

@@ -11,6 +11,8 @@ import SwiftUI
 /// 这里用 ScrollView + 自己画的行，选中高亮也自己画。
 struct SidebarView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsKey.settingsTab) private var settingsTab = SettingsTab.accounts.rawValue
     @EnvironmentObject private var labelStore: LabelStore
     @EnvironmentObject private var mailStore: MailStore
     /// 各账号是否有网络请求在飞，用于在账号条目上显示忙碌指示。
@@ -225,7 +227,7 @@ struct SidebarView: View {
                 appState.labelEditTarget = LabelEditTarget(accountID: account.id, label: nil)
             }
             Divider()
-            SettingsLink { Text("账号与分组…") }
+            Button("账号设置…") { openAccounts() }
             Button("移除账户…", role: .destructive) { pendingRemoval = account }
         }
     }
@@ -246,12 +248,17 @@ struct SidebarView: View {
 
     // MARK: - 其它
 
+    private func openAccounts() {
+        settingsTab = SettingsTab.accounts.rawValue
+        openSettings()
+    }
+
     private var emptyState: some View {
         ContentUnavailableView {
             Label("暂无账户", systemImage: "person.crop.circle.badge.plus")
         } description: {
             if appState.hasOAuthConfig {
-                Text("从菜单栏「账号 → 账号与分组…」添加你的 Gmail")
+                Text("在「设置 → 账号」中添加你的 Gmail")
             } else {
                 Text("先完成 OAuth 配置，再添加账户")
             }
@@ -264,7 +271,9 @@ struct SidebarView: View {
         ContentUnavailableView {
             Label("该分组暂无账号", systemImage: "person.2.slash")
         } description: {
-            Text("右键分组标签选「管理分组…」把账号加进来，或再点一次该标签回到全部账号")
+            Text("在账号设置中为账号选择这个分组，或再次点击分组标签查看全部账号。")
+        } actions: {
+            Button("账号设置…") { openAccounts() }
         }
         .frame(maxWidth: .infinity, minHeight: 240)
     }
@@ -322,6 +331,18 @@ private struct MailboxRow<Icon: View>: View {
     var depth: Int = 0
     var disclosure: Binding<Bool>? = nil
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var mailStore: MailStore
+
+    private var unreadCount: Int {
+        guard let selection else { return 0 }
+        if let account = selection.accountID {
+            return mailStore.unreadCount(account: account, labelID: selection.labelID)
+        }
+        return appState.activeAccounts.reduce(0) {
+            $0 + mailStore.unreadCount(account: $1.id, labelID: selection.labelID)
+        }
+    }
+
     @State private var hovering = false
 
     init(title: String, systemImage: String, selection: MailboxSelection?,
@@ -356,6 +377,17 @@ private struct MailboxRow<Icon: View>: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
+            let count = unreadCount
+            if count > 0 {
+                Text(verbatim: String(count))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                    .padding(.horizontal, 6)
+                    .background(Capsule().fill(isSelected ? Color.white.opacity(0.22) : Color.primary.opacity(0.08)))
+                    .fixedSize()
+                    .accessibilityLabel("未读 \(count) 封")
+                    .help("本地已同步邮件中有 \(count) 封未读")
+            }
             if let disclosure {
                 DisclosureChevron(isExpanded: disclosure.wrappedValue, onSelection: isSelected)
             }

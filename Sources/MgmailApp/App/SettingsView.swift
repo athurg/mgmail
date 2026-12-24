@@ -14,10 +14,10 @@ enum SettingsKey {
 
 /// 设置窗口的标签页。
 enum SettingsTab: String {
-    case accounts, profiles, display, sync, notifications, privacy, updates
+    case accounts, display, sync, notifications, privacy, updates
 }
 
-/// 设置窗口（⌘,）：账号、分组、显示、同步、通知、隐私、更新。
+/// 设置窗口（⌘,）：账号、显示、同步、通知、隐私、更新。
 struct SettingsView: View {
     @Setting(\.display.loadRemoteContentByDefault) private var loadRemoteByDefault
     @Setting(\.display.remoteContentSenders) private var remoteSenders
@@ -38,14 +38,14 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        // 旧版本可能记住了已移除的分组页。
+        TabView(selection: Binding(
+            get: { (SettingsTab(rawValue: selectedTab) ?? .accounts).rawValue },
+            set: { selectedTab = $0 }
+        )) {
             AccountSettingsPane()
                 .tabItem { Label("账号", systemImage: "person.crop.circle") }
                 .tag(SettingsTab.accounts.rawValue)
-
-            ProfileSettingsPane()
-                .tabItem { Label("分组", systemImage: "square.stack") }
-                .tag(SettingsTab.profiles.rawValue)
 
             Form {
                 Section {

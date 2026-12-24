@@ -80,6 +80,27 @@ struct MailboxQuery {
         }
     }
 
+    /// 一次遍历统计所有邮箱，归属规则与 resolve 一致。
+    struct UnreadCounts {
+        private var counts: [String: Int] = [:]
+
+        subscript(labelID: String) -> Int { counts[labelID, default: 0] }
+
+        mutating func adjust(_ labels: [String], by delta: Int) {
+            guard labels.contains("UNREAD") else { return }
+            if MailboxQuery.isDiscarded(labels) {
+                for id in ["SPAM", "TRASH"] where labels.contains(id) {
+                    counts[id, default: 0] += delta
+                }
+            } else {
+                counts[StandardMailbox.allMailID, default: 0] += delta
+                for id in labels where id != "UNREAD" {
+                    counts[id, default: 0] += delta
+                }
+            }
+        }
+    }
+
     /// 这封信是不是已经被丢掉了。
     ///
     /// 删除和标记垃圾在 Gmail 里都只是加个标签，原有的 SENT、STARRED、用户标签

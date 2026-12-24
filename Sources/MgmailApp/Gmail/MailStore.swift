@@ -268,6 +268,7 @@ final class MailStore: ObservableObject {
     private(set) var lastChange: PoolChange = .bulk
 
     private func bump(_ change: PoolChange = .bulk) {
+        if case .bulk = change { unreadCounts.removeAll() }
         lastChange = change
         revision += 1
     }
@@ -749,7 +750,10 @@ final class MailStore: ObservableObject {
             labels.formUnion(add)
             labels.subtract(remove)
             guard labels != before else { continue }
-            pools[account]?.messages[id]?.labelIds = labels.sorted()
+            let updated = labels.sorted()
+            unreadCounts[account]?.adjust(current, by: -1)
+            unreadCounts[account]?.adjust(updated, by: 1)
+            pools[account]?.messages[id]?.labelIds = updated
             changed.append(id)
         }
         // 一封都没真的变（给已读的再标一次已读）就不惊动任何人
@@ -822,7 +826,21 @@ final class MailStore: ObservableObject {
         }
     }
 
-    // MARK: - Dock 角标
+    // MARK: - 侧栏未读数与 Dock 角标
+
+    /// 批量同步后按需建一次索引，日常读信和改标签由 applyLabels 增量维护。
+    private var unreadCounts: [String: MailboxQuery.UnreadCounts] = [:]
+
+    func unreadCount(account: String, labelID: String) -> Int {
+        if let cached = unreadCounts[account] { return cached[labelID] }
+        guard let pool = pools[account] else { return 0 }
+        var counts = MailboxQuery.UnreadCounts()
+        for message in pool.messages.values {
+            counts.adjust(message.labelIds, by: 1)
+        }
+        unreadCounts[account] = counts
+        return counts[labelID]
+    }
 
     /// 所有账号收件箱里的未读数。
     ///
@@ -830,15 +848,8 @@ final class MailStore: ObservableObject {
     /// 被静音的账号不计入：用户说了不想被它打扰，角标也是打扰的一种。
     func unreadInboxCount() -> Int {
         let muted = NotifyPolicy.mutedAccounts
-        return pools.reduce(0) { total, entry in
-            guard !muted.contains(entry.key) else { return total }
-            // 直接在标签数组上找：一封信也就五六个标签，为每封现建一个 Set 反而是大头
-            return total + entry.value.messages.values.reduce(0) { count, message in
-                let labels = message.labelIds
-                let counts = labels.contains("INBOX") && labels.contains("UNREAD")
-                    && !labels.contains("SPAM") && !labels.contains("TRASH")
-                return counts ? count + 1 : count
-            }
+        return pools.keys.reduce(0) { total, account in
+            muted.contains(account) ? total : total + unreadCount(account: account, labelID: "INBOX")
         }
     }
 
