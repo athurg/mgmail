@@ -168,7 +168,7 @@ struct OAuthClient {
         )
     }
 
-    private func fetchEmail(accessToken: String) async throws -> String {
+    func fetchEmail(accessToken: String) async throws -> String {
         var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         let (data, http) = try await logged(request, account: nil,

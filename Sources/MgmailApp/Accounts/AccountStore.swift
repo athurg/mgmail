@@ -12,11 +12,12 @@ enum AccountStore {
     }
 
     /// 保存账户列表。
-    static func save(_ accounts: [Account]) {
+    @discardableResult
+    static func save(_ accounts: [Account], requirePersistence: Bool = false) -> Bool {
         let stored = accounts.map {
             StoredAccount(email: $0.email, displayName: $0.displayName, note: $0.note,
                           avatarURL: $0.avatarURL, colorHex: $0.colorHex)
         }
-        SettingsStore.shared.update { $0.accounts = stored }
+        return SettingsStore.shared.update(requirePersistence: requirePersistence) { $0.accounts = stored }
     }
 }

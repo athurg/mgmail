@@ -12,10 +12,10 @@ import Foundation
 /// 仍受进程签名门控；而普通文件不受任何门控，凡是以当前用户身份运行的程序
 /// 都能直接读走这份长期凭据。换来的是不弹窗。要收紧就换回钥匙串。
 enum TokenStore {
-    static func saveRefreshToken(_ token: String, for email: String) {
+    static func saveRefreshToken(_ token: String, for email: String) throws {
         let url = fileURL(for: email)
-        try? Data(token.utf8).write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try Data(token.utf8).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     static func refreshToken(for email: String) -> String? {

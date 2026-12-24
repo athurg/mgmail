@@ -290,8 +290,8 @@ final class AppState: ObservableObject {
         signInTask = Task {
             do {
                 let result = try await OAuthClient(config: config).signIn()
-                // 存 refresh token 到 Keychain，access token 到内存缓存
-                TokenStore.saveRefreshToken(result.refreshToken, for: result.email)
+                // 存 refresh token 到本地文件，access token 到内存缓存
+                try TokenStore.saveRefreshToken(result.refreshToken, for: result.email)
                 await AuthManager.shared.store(result)
 
                 // 已存在则更新头像 URL（保留用户改过的显示名/备注）；否则新增
@@ -407,4 +407,42 @@ struct SyncRequest: Equatable {
 enum DragContext: Equatable {
     /// 从侧栏拖出的一个标签。
     case label(accountID: String, labelID: String, name: String)
+}
+
+extension AppState {
+    func importAccount(_ entry: AccountArchive.Entry, config: GoogleConfig) async throws {
+        typealias Failure = AccountArchive.Failure
+        let client = OAuthClient(config: config)
+        let email: String
+        do {
+            let token = try await client.refresh(refreshToken: entry.refreshToken)
+            email = try await client.fetchEmail(accessToken: token.accessToken)
+            guard email.caseInsensitiveCompare(entry.email) == .orderedSame else {
+                throw Failure.verification
+            }
+        } catch {
+            throw Failure.verification
+        }
+        guard !accounts.contains(where: { $0.email.caseInsensitiveCompare(email) == .orderedSame }) else {
+            throw Failure.duplicate
+        }
+        let previous = TokenStore.refreshToken(for: email)
+        let account = Account(email: email, displayName: entry.displayName, note: entry.note,
+                              colorHex: entry.colorHex)
+        do {
+            try TokenStore.saveRefreshToken(entry.refreshToken, for: email)
+            guard AccountStore.save(accounts + [account], requirePersistence: true) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } catch {
+            if let previous {
+                try TokenStore.saveRefreshToken(previous, for: email)
+            } else {
+                TokenStore.deleteRefreshToken(for: email)
+            }
+            throw error
+        }
+        accounts.append(account)
+        selectDefaultInboxIfNeeded()
+    }
 }

@@ -115,21 +115,25 @@ final class SettingsStore: ObservableObject, @unchecked Sendable {
 
     /// 改配置。真有变化才写盘、才通知界面。
     /// 闭包在锁里跑，里面别再碰 `current` / `update`——NSLock 不可重入，会当场卡死。
-    func update(_ change: (inout AppSettings) -> Void) {
+    @discardableResult
+    func update(requirePersistence: Bool = false, _ change: (inout AppSettings) -> Void) -> Bool {
+        var saved = true
         let changed: Bool = lock.withLock {
             var next = settings
             change(&next)
             guard next != settings else { return false }
+            saved = Self.write(next, to: fileURL)
+            if requirePersistence && !saved { return false }
             settings = next
-            Self.write(next, to: fileURL)
             return true
         }
-        guard changed else { return }
+        guard changed else { return saved }
         if Thread.isMainThread {
             objectWillChange.send()
         } else {
             DispatchQueue.main.async { self.objectWillChange.send() }
         }
+        return saved
     }
 
     // MARK: - 文件

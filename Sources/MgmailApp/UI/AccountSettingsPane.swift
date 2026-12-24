@@ -4,6 +4,7 @@ import SwiftUI
 struct AccountSettingsPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var mailStore: MailStore
+    @State private var transfer: AccountTransfer?
     @State private var pendingRemoval: Account?
 
     var body: some View {
@@ -31,10 +32,26 @@ struct AccountSettingsPane: View {
                     Label(appState.isSigningIn ? "登录中…（点击可重新开始）" : "添加账号", systemImage: "plus")
                 }
                 .disabled(!appState.hasOAuthConfig)
+                if !appState.isSigningIn {
+                    Button("批量导出…") { transfer = .exportAccounts }
+                        .disabled(appState.accounts.isEmpty || !appState.hasOAuthConfig)
+                    Button("导入账号…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            transfer = .importAccounts(url)
+                        }
+                    }
+                    .disabled(!appState.hasOAuthConfig)
+                }
                 Spacer()
             }
         }
         .padding(20)
+        .sheet(item: $transfer) { mode in
+            AccountTransferSheet(mode: mode, accounts: appState.accounts)
+                .environmentObject(appState)
+        }
         .alert("移除账号", isPresented: Binding(
             get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
         )) {
