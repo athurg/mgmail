@@ -1,9 +1,11 @@
 import Foundation
 import AppKit
+import AuthenticationServices
 
 enum OAuthError: LocalizedError {
     case missingConfig
     case loopbackFailed(String)
+    case sessionUnavailable
     case timeout
     case userDenied(String)
     case stateMismatch
@@ -17,6 +19,7 @@ enum OAuthError: LocalizedError {
         case .missingConfig:
             return "未找到 OAuth 配置文件。请把从 Google Cloud 下载的 oauth_client.json 放到 \(GoogleConfig.clientFileURL.path)"
         case .loopbackFailed(let m): return "本地回环服务器启动失败：\(m)"
+        case .sessionUnavailable: return "无法打开独立登录窗口，请重试。"
         case .timeout: return "授权超时，请重试。"
         case .userDenied(let m): return "授权被拒绝：\(m)"
         case .stateMismatch: return "安全校验失败（state 不匹配），请重试。"
@@ -75,11 +78,8 @@ struct OAuthClient {
             throw OAuthError.loopbackFailed("无法构造授权 URL")
         }
 
-        // 打开系统浏览器（在主线程）。打不开也照常等回调——用户可以自己把地址贴过去。
-        await MainActor.run { _ = NSWorkspace.shared.open(authURL) }
-
-        // 等待回调
-        let params = try await server.waitForCallback()
+        let params = try await LoginWindow.authorize(authURL, server: server)
+        try Task.checkCancellation()
         if let err = params["error"] {
             throw OAuthError.userDenied(err)
         }
@@ -222,4 +222,43 @@ private struct TokenResponseRaw: Decodable {
     let access_token: String
     let refresh_token: String?
     let expires_in: Int?
+}
+
+@MainActor
+private final class LoginWindow: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private let window: NSWindow
+
+    private init(window: NSWindow) {
+        self.window = window
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        window
+    }
+
+    static func authorize(_ url: URL, server: LoopbackServer) async throws -> [String: String] {
+        try Task.checkCancellation()
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            throw OAuthError.sessionUnavailable
+        }
+        let provider = LoginWindow(window: window)
+        let callback = Task { try await server.waitForCallback() }
+        // Google 桌面客户端通过本地 HTTP 回调，系统会话只负责展示和报告窗口关闭。
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { _, _ in
+            callback.cancel()
+        }
+        session.presentationContextProvider = provider
+        session.prefersEphemeralWebBrowserSession = true
+        defer {
+            callback.cancel()
+            session.cancel()
+            withExtendedLifetime(provider) {}
+        }
+        guard session.start() else { throw OAuthError.sessionUnavailable }
+        return try await withTaskCancellationHandler {
+            try await callback.value
+        } onCancel: {
+            callback.cancel()
+        }
+    }
 }

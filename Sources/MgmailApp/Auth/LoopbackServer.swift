@@ -63,9 +63,13 @@ final class LoopbackServer: @unchecked Sendable {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[String: String], Error>) in
                 let box = ContinuationBox(cont)
                 lock.withLock { pendingBox = box }
+                if Task.isCancelled {
+                    _ = box.resume(throwing: CancellationError())
+                    return
+                }
 
                 // 超时：关闭监听 socket 让 accept 返回，然后抛超时
-                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
                     if box.resume(throwing: OAuthError.timeout) { self?.stop() }
                 }
 

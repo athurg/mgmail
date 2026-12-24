@@ -64,7 +64,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 4. 「凭据」→ 创建 OAuth 客户端 ID → 应用类型 **桌面应用** → 下载 JSON。
 5. 把 JSON 重命名为 `oauth_client.json`，放到：
    `~/Library/Application Support/Mgmail/oauth_client.json`
-6. 启动应用 → 「我已放好文件，重新检测」→「添加账户」→ 在浏览器完成授权。
+6. 启动应用 → 「我已放好文件，重新检测」→「添加账户」→ 在独立的临时登录窗口中完成 Google 授权。
 
 > 注意：同意屏幕处于「测试」状态时，Google 的 refresh token 约 7 天过期，届时需重新登录。
 

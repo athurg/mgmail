@@ -316,7 +316,8 @@ final class AppState: ObservableObject {
                     }
                 }
             } catch is CancellationError {
-                // 本次登录被放弃/被新的登录取代：不报错，也不动状态（新任务会自行管理）
+                // 用户关闭窗口时复位，被新登录取代的旧任务不动状态。
+                if !Task.isCancelled { isSigningIn = false }
             } catch {
                 // 仅当当前没有更新的登录在进行时才复位（避免旧任务超时后误清新任务的状态）
                 if !Task.isCancelled {
