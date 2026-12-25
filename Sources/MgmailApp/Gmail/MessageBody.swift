@@ -102,7 +102,7 @@ enum MessageBodyLoader {
     ///
     /// 第二个返回值是「有没有全换下来」。有一张没换成，这份正文就不该进缓存——
     /// 详见 `load` 里落盘前的那道判断。
-    private static func resolveInline(_ rendered: [RenderedMessage], rawMessages: [GmailMessage],
+    static func resolveInline(_ rendered: [RenderedMessage], rawMessages: [GmailMessage],
                                       account: String) async -> (messages: [RenderedMessage], complete: Bool) {
         var result = rendered
         var complete = true

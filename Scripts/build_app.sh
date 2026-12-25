@@ -48,6 +48,7 @@ mkdir -p "$APP_DIR/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$APP_NAME"
 copy_app_icon "$APP_DIR"
+copy_ai_resources "$APP_DIR"
 copy_oauth_client "$APP_DIR"
 write_info_plist "$APP_DIR" "$SHORT_VERSION" "$BUILD_NUMBER"
 

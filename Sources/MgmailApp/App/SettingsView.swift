@@ -14,10 +14,10 @@ enum SettingsKey {
 
 /// 设置窗口的标签页。
 enum SettingsTab: String {
-    case accounts, display, sync, notifications, privacy, updates
+    case accounts, display, sync, notifications, privacy, ai, updates
 }
 
-/// 设置窗口（⌘,）：账号、显示、同步、通知、隐私、更新。
+/// 设置窗口（⌘,）：账号、显示、同步、通知、隐私、AI 集成、更新。
 struct SettingsView: View {
     @Setting(\.display.loadRemoteContentByDefault) private var loadRemoteByDefault
     @Setting(\.display.remoteContentSenders) private var remoteSenders
@@ -103,6 +103,10 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .tabItem { Label("隐私", systemImage: "hand.raised") }
             .tag(SettingsTab.privacy.rawValue)
+
+            AISettingsPane()
+                .tabItem { Label("AI 集成", systemImage: "terminal") }
+                .tag(SettingsTab.ai.rawValue)
 
             UpdateSettingsPane()
                 .tabItem { Label("更新", systemImage: "arrow.down.circle") }

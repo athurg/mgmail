@@ -460,7 +460,7 @@ final class MailStore: ObservableObject {
     /// 返回 nil 表示这一趟请求本身没成功，区别于「成功了但个别子请求失败」。
     /// 三种结果必须分开：整趟失败要让调用方停下重来；个别失败得记下来，
     /// 因为调用方翻过这一页就再也不会回来；只有确实取回来的才算数。
-    private func fetchMetadata(_ ids: [String], api: GmailAPI) async -> MetadataBatch? {
+    func fetchMetadata(_ ids: [String], api: GmailAPI) async -> MetadataBatch? {
         guard !ids.isEmpty else { return MetadataBatch() }
         let items = ids.map {
             BatchItem(id: $0, path: "/messages/\($0)", query: Self.metadataQuery)

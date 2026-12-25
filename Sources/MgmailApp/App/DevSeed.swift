@@ -17,8 +17,8 @@ import Foundation
 /// 只在开发包目录**还不存在**时做，幂等；正式包里调用等于空操作。
 /// 想要一份新的快照或者干净环境：`Scripts/dev_reset.sh`。
 enum DevSeed {
-    /// 这两个子目录不抄：日志按天滚动没意义，下载中的更新包是正式包自己的事。
-    private static let skipped: Set<String> = ["Logs", "updates"]
+    /// 不复制 AI 权限和以下目录：日志按天滚动没意义，下载中的更新包是正式包自己的事。
+    private static let skipped: Set<String> = ["Logs", "updates", "ai-permissions.json"]
 
     static func run() {
         guard AppFlavor.current == .dev else { return }

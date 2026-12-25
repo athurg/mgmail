@@ -25,11 +25,15 @@ echo "==> 编译 arm64"
 swift build -c release --arch arm64 >/dev/null
 ARM_BIN="$(swift build -c release --arch arm64 --show-bin-path)/$EXECUTABLE"
 
-BIN_PATH="$(mktemp -d)/$EXECUTABLE"
+# 部分 SwiftPM 版本的两种架构共用产物路径，第二次构建会覆盖第一份。
+STAGING="$(mktemp -d)"
+trap 'rm -rf "$STAGING"' EXIT
+cp "$ARM_BIN" "$STAGING/arm64"
+BIN_PATH="$STAGING/$EXECUTABLE"
 echo "==> 编译 x86_64 并用 lipo 合成通用二进制"
 swift build -c release --arch x86_64
 X86_BIN="$(swift build -c release --arch x86_64 --show-bin-path)/$EXECUTABLE"
-lipo -create "$ARM_BIN" "$X86_BIN" -output "$BIN_PATH"
+lipo -create "$STAGING/arm64" "$X86_BIN" -output "$BIN_PATH"
 ARCHS="$(lipo -archs "$BIN_PATH")"
 for arch in arm64 x86_64; do
   [[ " $ARCHS " == *" $arch "* ]] || { echo "缺少架构 $arch"; exit 1; }
@@ -41,6 +45,7 @@ rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$APP_NAME"
 copy_app_icon "$APP_DIR"
+copy_ai_resources "$APP_DIR"
 copy_oauth_client "$APP_DIR"
 write_info_plist "$APP_DIR" "$SHORT_VERSION" "$BUILD_NUMBER"
 

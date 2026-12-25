@@ -166,3 +166,38 @@ PYEOF
   fi
   echo "==> 已内置 OAuth 客户端"
 }
+
+# 由两个打包入口在签名前调用。安装时只链接资源，同路径升级后自动使用新版本。
+copy_ai_resources() {
+  local dir="$1/Contents/Resources/MgmailAI" command="mgmail"
+  if [[ "$FLAVOR" == dev ]]; then command="mgmail-dev"; fi
+  local skill="$dir/skills/$command"
+  mkdir -p "$skill/scripts" "$dir/bin"
+  cat > "$dir/bin/$command" <<'SH'
+#!/bin/bash
+set -euo pipefail
+contents="$(cd -P "$(/usr/bin/dirname "$0")/../../.." && pwd)"
+unset MGMAIL_DATA_DIR MGMAIL_BIN
+SH
+  printf 'exec "$contents/MacOS/%s" cli "$@"\n' "$APP_NAME" >> "$dir/bin/$command"
+  chmod 755 "$dir/bin/$command"
+  # Skill 目录是符号链接，按物理路径回到同一个包里的 MgmailAI/bin。
+  cat > "$skill/scripts/$command" <<'SH'
+#!/bin/bash
+set -euo pipefail
+base="$(cd -P "$(/usr/bin/dirname "$0")/../../.." && pwd)"
+exec "$base/bin/${0##*/}" "$@"
+SH
+  chmod 755 "$skill/scripts/$command"
+  if [[ "$FLAVOR" == dev ]]; then
+    sed -e 's/^name: mgmail$/name: mgmail-dev/' \
+        -e 's|scripts/mgmail|scripts/mgmail-dev|g' \
+        -e 's/^description: /disable-model-invocation: true\
+description: Development edition only. /' \
+        -e 's/Mgmail →/Mgmail Dev →/' Skills/mgmail/SKILL.md > "$skill/SKILL.md"
+    mkdir -p "$skill/agents"
+    printf 'policy:\n  allow_implicit_invocation: false\n' > "$skill/agents/openai.yaml"
+  else
+    cp Skills/mgmail/SKILL.md "$skill/SKILL.md"
+  fi
+}

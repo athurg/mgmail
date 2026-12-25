@@ -47,6 +47,116 @@ Scripts/dev_reset.sh --empty  # 清掉，下次启动是空环境（只留 oauth
 应用靠 Info.plist 里的 `MgmailFlavor` 认自己是哪种包（`App/AppFlavor.swift`）；
 `swift run` 直接跑的裸可执行文件没有 bundle，也按开发包算。
 
+## 命令行与 AI Agent
+
+先在对应的 Mgmail 中添加账号并同步。accounts、labels、search、read 只读本机缓存，离线或应用退出后也能查询。读取不会标为已读，缓存缺失也不会自动联网。显式刷新、写操作和未缓存的附件下载使用该账号的 Gmail 授权。模型客户端可能把工具结果发给模型服务，请按需限制账号。
+
+### 在「设置 → AI 集成」安装
+
+先把应用放在长期使用的位置。CLI 随应用内置。选择 Codex 或 Claude Code 点「安装」，只会创建当前用户的 Skill 目录链接。Skill 直接调用同一应用包内的命令，不创建终端链接，也无需配置 PATH。若客户端没有立即识别 Skill，重新打开会话或重启客户端。
+
+| 入口 | 正式版 Mgmail | 开发版 Mgmail Dev |
+| --- | --- | --- |
+| 包内命令（相对 Contents/Resources/MgmailAI） | `bin/mgmail` | `bin/mgmail-dev` |
+| Codex | `~/.agents/skills/mgmail` | `~/.agents/skills/mgmail-dev` |
+| Claude Code | `~/.claude/skills/mgmail` | `~/.claude/skills/mgmail-dev` |
+| 默认权限 | 读缓存、刷新 | 仅读缓存 |
+
+开发版 Skill 需要显式调用，Codex 用 `$mgmail-dev`，Claude Code 用 `/mgmail-dev`。两版可同时安装，使用各自的缓存和授权设置。**如果两版登录同一邮箱，两版写入都会修改同一份 Gmail 邮件。** 写入和附件下载均需在对应版本的设置中开启。权限记录在各自支持目录的 ai-permissions.json，开发版初始化不会复制正式版的权限。关闭读取会清空所有授权。这些开关约束本应用的命令和 MCP，无法限制其他程序直接读取本机文件。
+
+同路径替换应用时链接自动指向新版。移动应用后可在新位置启动并点「修复」。同名文件或其他来源的链接不会被覆盖。删除应用前建议在设置中卸载该版本的 Skill。
+
+### 命令行
+
+以下示例通过临时变量调用包内命令。应用在其他位置时请修改路径。
+
+```bash
+cli="/Applications/Mgmail.app/Contents/Resources/MgmailAI/bin/mgmail"
+# 开发包可使用 cli="$PWD/dist/Mgmail Dev.app/Contents/Resources/MgmailAI/bin/mgmail-dev"
+"$cli" groups
+"$cli" accounts
+"$cli" accounts --group 工作
+"$cli" unread
+"$cli" unread --group 工作 --days 3
+"$cli" search --group 工作 --query is:unread --label INBOX --hours 12
+"$cli" search --account user@example.com --after 2026-12-22 --before 2026-12-25
+"$cli" unread --account user@example.com
+"$cli" search --group 工作 --label INBOX --query is:unread
+"$cli" labels --account user@example.com
+"$cli" search --account user@example.com --label INBOX --query 'is:unread from:example.org' --limit 10
+"$cli" read --account user@example.com --id MESSAGE_ID
+"$cli" read --account user@example.com --ids ID1,ID2,ID3
+"$cli" tools
+```
+
+正式包可直接运行 `/Applications/Mgmail.app/Contents/MacOS/Mgmail cli accounts`。源码开发时运行 `swift build`，再用 `Scripts/mgmail` 调试裸二进制（开发版数据）。仅仓库脚本支持用 `MGMAIL_BIN` 指定可执行文件。测试可用 `MGMAIL_DATA_DIR` 指定包含 settings.json 和 Cache 的目录。包内启动脚本会忽略这两项覆盖。运行 `Scripts/check_ai_integration.sh` 和 `python3 Scripts/check_agent.py` 可用临时数据自检。
+
+- 查询成功时 stdout 输出 JSON，失败时 stderr 输出含 error、message 的 JSON 并以 1 退出。用 `"$cli" help` 查看参数。
+- groups 列出分组名称、ID 和可见成员。--group 接受完整名称或 ID，同名时使用 ID。--account 和 --group 互斥，search 必须指定其中一个。分组搜索合并各账号的命中结果，按时间倒序统一分页，每条结果包含 account，后续读取时使用对应账号和邮件 id。
+- unread 默认统计所有可访问账号的收件箱未读邮件，按单封计数，排除已归档、垃圾邮件和废纸篓。返回 unread 合计与 accounts 明细。跨账号统计或搜索遇到缺失或损坏的缓存时，complete 为 false，unavailableAccounts 列出缺失账号，总数仅包含可用缓存。查询不会触发刷新。
+- search 复用客户端本地搜索语法，匹配发件人、主题和摘要。默认按时间倒序，排除垃圾邮件和废纸篓，可用 `--label SPAM` 或 `--label TRASH` 单独查询。每页默认 20 条，最多 100 条，`--offset` 从 0 起，total 为本地命中数。
+- search 和 unread 支持 `--days N` 或 `--hours N` 滚动时间范围，最近 3 天即过去 72 小时。也可单独或组合指定 `--after`（含）和 `--before`（不含），接受本机时区的日期或带时区时间，如 `2026-12-22T09:00:00+08:00`。查询 22 至 24 日使用 22 日为起点、25 日为终点。相对和绝对范围互斥。指定时间范围时跳过无日期的邮件，先过滤再分页。返回的 timeRange 可作为后续查询的固定边界。
+- read 的 `--ids` 接受同一账号的 1 至 20 个不同邮件 ID（MCP 传字符串数组）。messages 保持输入顺序，部分失败时 complete 为 false，逐条查看 error。缺正文时保留 snippet。长正文按各自 nextOffset 用单封命令续读。
+- 可直接对 Skill 说「依次总结工作分组下各个账号最近 3 天的未读邮件内容」。默认按分组成员顺序汇总收件箱，列出零封未读的账号，标注只有摘要或缓存不可用的情况。需要覆盖已归档邮件时请明确说明。
+- read 使用搜索结果中的 id。单封缓存缺失时从会话缓存中提取同一封邮件。正文每页最多 12,000 个字符，有 nextOffset 时传给 `--offset` 继续。body_unavailable 表示本地无可用正文，可用下方的单封刷新命令补齐。attachments 返回文件名，attachmentDetails 包含序号、大小及 MIME 类型。
+
+### 邮件简报与待办提取
+
+在已安装 Skill 的客户端中可以直接说「今日邮件简报」「总结工作组昨日未读邮件」或「给我三日邮件简报，列出需要我回复的事项」。也可以对选定的邮件或上一份简报说「只提取待办，按截止时间排序」。
+
+简报默认覆盖所选范围收件箱中的已读和未读邮件，未限定账号时覆盖全部可访问账号。今日从本机零点算到查询时，昨日为上一自然日，三日为过去 72 小时。简报按账号整理，同一会话合并展示进展。待办附来源、责任人和期限，区分自己要做、等待他人和待确认的事项。提取结果仅展示在对话中，不会自动创建任务或发送消息。
+
+```bash
+"$cli" search --group 工作 --label INBOX --period today
+"$cli" search --account user@example.com --label INBOX --period yesterday
+"$cli" unread --group 工作 --period three-days
+```
+
+预设时间参数与其他时间筛选互斥。CLI 返回缓存中的邮件数据，简报和待办由运行 Skill 的模型生成。
+
+### 显式刷新、写入与下载
+
+以下命令需要使用包含这些功能的新构建。写入直接修改 Gmail，仅影响指定的单封邮件。先用 search 核对账号和邮件 id，标签使用 labels 返回的 type 为 user 的 id。
+
+```bash
+account=user@example.com
+id=MESSAGE_ID
+"$cli" refresh --account "$account"
+"$cli" refresh --account "$account" --id "$id"
+"$cli" add_label --account "$account" --id "$id" --label Label_1
+"$cli" remove_label --account "$account" --id "$id" --label Label_1
+"$cli" mark_read --account "$account" --id "$id"
+"$cli" mark_unread --account "$account" --id "$id"
+"$cli" archive --account "$account" --id "$id"
+"$cli" unarchive --account "$account" --id "$id"
+"$cli" download --account "$account" --id "$id" --attachment 1
+```
+
+- refresh 更新标签并合并最近 50 封普通邮件的摘要，不清除更早的邮件，不推进桌面端增量同步位点。指定 id 时更新本地已有邮件的摘要与正文。完整同步仍由桌面端负责。
+- archive 移除 INBOX，unarchive 加回 INBOX。写入成功后同步更新磁盘快照。桌面端运行时另有内存副本，可能在下次同步前显示或写回旧状态。若返回 remote_applied，Gmail 已修改，请刷新核对。
+- download 使用 read 返回的附件序号（从 1 开始）。先找附件缓存，缺失才下载。每次保存在 ~/Downloads/Mgmail 下的新子目录中，返回 path，不自动打开。若附件凭据过期，显式刷新单封邮件后再下载。
+- 设置 MGMAIL_DATA_DIR 时禁止访问 Gmail，便于离线测试。
+
+### 连接模型
+
+在支持本地 stdio MCP 的客户端中按其配置格式添加服务。以下示例使用包含此功能的正式包，开发时可将 command 改为仓库内 `.build/debug/MgmailApp` 的绝对路径。将示例邮箱换为 accounts 输出的地址。省略 MGMAIL_ACCOUNT 会开放该数据目录的全部账号。此限制适用于该服务进程，无法限制拥有独立 shell 权限的客户端。
+
+```json
+{
+  "mcpServers": {
+    "mgmail": {
+      "command": "/Applications/Mgmail.app/Contents/MacOS/Mgmail",
+      "args": ["cli", "mcp"],
+      "env": { "MGMAIL_ACCOUNT": "user@example.com" }
+    }
+  }
+}
+```
+
+可尝试「列出收件箱最近十封未读邮件，按需要我回复的优先级整理，标明哪些只看到了摘要」。默认只开放 mgmail_groups、mgmail_unread、mgmail_accounts、mgmail_labels、mgmail_search、mgmail_read。需要额外操作时，在上述 env 中按需添加 `"MGMAIL_MCP_ALLOW": "refresh,write,download"` 并重启服务。refresh 启用刷新，write 启用六个邮件修改工具，download 启用附件保存。MCP 只能使用本版本「AI 集成」页面已允许的权限。各组独立，工具名为 mgmail_ 加对应 CLI 命令。仅为可信客户端开放所需权限。
+
+请用设置页安装已打包的 Skill，[源码模板](Skills/mgmail/SKILL.md) 不包含构建时生成的启动脚本。自建工具调用适配器可用 `"$cli" tools` 获取名称、说明和 inputSchema，去掉工具名的 mgmail_ 前缀即为命令名，参数按 `--键 值` 分别传入进程，避免拼接 shell 字符串。
+
 ## 首次配置 Gmail 访问
 
 GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户」即可——前提是你的 Gmail
@@ -373,7 +483,7 @@ updates/                   下载中或待安装的更新包，安装完成或�
 `a_b@x.com` 不会落到同一个路径上。旧布局在启动时由 `Cache/StorageMigration.swift`
 一次性搬过去，那是模块化的一次性代码，不在日常读写路径上。
 
-`thread/`、`message/`、`inline/` 会按「最后一次打开」回收（超过 200MB 或 120 天没碰过）。
+`thread/`、`message/`、`inline/`、`attachment/` 会按「最后一次打开」回收（超过 200MB 或 120 天没碰过）。
 `pool/`、`labels/`、`sync/` 不参与回收——那是同步位点和列表本身，丢了要重新全量拉。
 
 > `tokens/` 里是**长期有效**的 refresh token，明文存放，靠文件权限保护。

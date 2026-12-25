@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+binary="${MGMAIL_BIN:-$root/.build/debug/MgmailApp}"
+if [[ ! -x "$binary" ]]; then
+    echo 'Run swift build in the Mgmail repo or set MGMAIL_BIN to the Mgmail executable.' >&2
+    exit 1
+fi
+exec "$binary" cli "$@"

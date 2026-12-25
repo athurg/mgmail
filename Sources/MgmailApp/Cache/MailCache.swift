@@ -57,7 +57,19 @@ actor MailCache {
         load(AccountPool.self, account: account, kind: "pool", key: "pool")
     }
     func savePool(_ pool: AccountPool, account: String) {
-        save(pool, account: account, kind: "pool", key: "pool")
+        try? Self.withPoolLock(accountDir(account)) {
+            save(pool, account: account, kind: "pool", key: "pool")
+        }
+    }
+
+    // CLI 会对最新快照做读改写，和桌面端的原子替换串行化。锁文件不能随 pool.json 替换。
+    nonisolated static func withPoolLock(_ base: URL, _ body: () throws -> Void) throws {
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let fd = open(base.appendingPathComponent(".pool.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        try body()
     }
 
     // MARK: - 会话正文
@@ -135,7 +147,7 @@ actor MailCache {
 
         var files: [(url: URL, size: Int, used: Date)] = []
         for account in accounts {
-            for kind in ["thread", "message", "inline"] {
+            for kind in ["thread", "message", "inline", "attachment"] {
                 let dir = account.appendingPathComponent(kind, isDirectory: true)
                 let found = (try? fm.contentsOfDirectory(
                     at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey])) ?? []
