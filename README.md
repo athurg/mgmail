@@ -179,6 +179,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 如果登录页因 DNS 或连接错误无法加载，关闭登录窗口，在「设置 → 账号」点「复制登录链接」。在本机 Safari 按 ⇧⌘N 新建无痕窗口以隔离 Cookie，粘贴链接并打开。普通窗口会使用当前用户场景的 Cookie。网络恢复后按 ⌘R 刷新。请保持 Mgmail 运行，5 分钟内完成授权。取消登录、重新开始或超时后需要生成新链接。
 
 > 注意：同意屏幕处于「测试」状态时，Google 的 refresh token 约 7 天过期，届时需重新登录。
+> 授权失效的账号会在侧栏显示橙色警告图标，点它即可重新登录（登录页会预选该邮箱）；也可在「设置 → 账号」操作。备注、分组和本地邮件都会保留。
 
 ## 批量迁移账号到另一台 Mac
 
@@ -235,6 +236,7 @@ Gmail 没有原地修改接口。编辑时先创建新规则，再删除旧规�
 Scripts/check_mime.sh       # 报文拼装
 Scripts/check_mailbox.sh    # 邮箱归属判断
 Scripts/check_filters.sh    # 过滤器字段与替换失败处理（离线）
+Scripts/check_auth_status.sh # 授权失效的识别（离线）
 Scripts/check_search.sh     # 本地搜索的解析与匹配
 Scripts/check_rawsource.sh  # 邮件原文的拆解
 Scripts/check_settings.sh   # settings.json 的读取与从 UserDefaults 搬家

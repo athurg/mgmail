@@ -13,8 +13,9 @@ actor AuthManager {
     private var cache: [String: CachedToken] = [:]
 
     /// 登录成功后写入缓存（refresh token 由调用方存入 Keychain）。
-    func store(_ result: SignInResult) {
+    func store(_ result: SignInResult) async {
         cache[result.email] = CachedToken(accessToken: result.accessToken, expiresAt: result.expiresAt)
+        await AuthStatus.shared.clear(result.email)
     }
 
     /// 获取某账户当前有效的 access token；缺失或临近过期则刷新。
@@ -25,10 +26,23 @@ actor AuthManager {
         }
         guard let config = GoogleConfig.load() else { throw OAuthError.missingConfig }
         guard let refreshToken = TokenStore.refreshToken(for: email) else {
-            throw OAuthError.noRefreshToken
+            await AuthStatus.shared.markExpired(email)
+            throw OAuthError.authorizationExpired
         }
-        let refreshed = try await OAuthClient(config: config).refresh(refreshToken: refreshToken,
+        let refreshed: RefreshedToken
+        do {
+            refreshed = try await OAuthClient(config: config).refresh(refreshToken: refreshToken,
                                                                      account: email)
+        } catch OAuthError.authorizationExpired {
+            // 请求在路上时用户可能已经重新登录，旧令牌的失败不能算到新令牌头上。
+            await MainActor.run {
+                if TokenStore.refreshToken(for: email) == refreshToken {
+                    AuthStatus.shared.markExpired(email)
+                }
+            }
+            throw OAuthError.authorizationExpired
+        }
+        await AuthStatus.shared.clear(email)
         cache[email] = CachedToken(accessToken: refreshed.accessToken, expiresAt: refreshed.expiresAt)
         // 注意：这里绝不重写 refresh token 回钥匙串。
         // 否则 SecItemDelete+Add 会抹掉用户在钥匙串里手动设置的访问控制（如“所有应用可读”）。
@@ -36,7 +50,8 @@ actor AuthManager {
     }
 
     /// 移除账户时清掉缓存。
-    func clear(_ email: String) {
+    func clear(_ email: String) async {
         cache[email] = nil
+        await AuthStatus.shared.clear(email)
     }
 }

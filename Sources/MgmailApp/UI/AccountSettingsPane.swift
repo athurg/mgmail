@@ -27,13 +27,13 @@ struct AccountSettingsPane: View {
 
             HStack {
                 Button {
-                    appState.addAccount()
+                    appState.addAccount(email: appState.signInEmail)
                 } label: {
                     Label(appState.isSigningIn ? "重新登录" : "添加账号", systemImage: "plus")
                 }
                 .disabled(!appState.hasOAuthConfig)
                 Button(appState.loginLinkCopied ? "生成新链接并复制" : "复制登录链接") {
-                    appState.addAccount(copyLink: true)
+                    appState.addAccount(email: appState.signInEmail, copyLink: true)
                 }
                 .disabled(!appState.hasOAuthConfig)
                 if !appState.isSigningIn {
@@ -92,6 +92,7 @@ private struct AccountRow: View {
     let account: Account
     var onRemove: () -> Void
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var authStatus = AuthStatus.shared
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -99,6 +100,16 @@ private struct AccountRow: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(account.email).font(.callout).foregroundStyle(.secondary)
+                if authStatus.needsSignIn(account.email) {
+                    HStack(spacing: 8) {
+                        Label("登录授权已失效", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Button("重新登录") { appState.addAccount(email: account.email) }
+                            .controlSize(.small)
+                            .disabled(!appState.hasOAuthConfig)
+                    }
+                }
                 HStack(spacing: 8) {
                     Text("显示名").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
                     TextField("显示名", text: Binding(
@@ -140,7 +151,7 @@ private struct AccountRow: View {
             }
 
             VStack(spacing: 8) {
-                Button { appState.addAccount() } label: {
+                Button { appState.addAccount(email: account.email) } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.borderless)

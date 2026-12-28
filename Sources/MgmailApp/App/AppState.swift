@@ -271,10 +271,13 @@ final class AppState: ObservableObject {
 
     /// 进行中的登录任务（便于取消放弃的登录）。
     private var signInTask: Task<Void, Never>?
+    /// 正在重新登录哪个账号；添加新账号时为 nil。
+    private(set) var signInEmail: String?
 
     func cancelSignIn() {
         signInTask?.cancel()
         signInTask = nil
+        signInEmail = nil
         isSigningIn = false
         loginLinkCopied = false
     }
@@ -289,25 +292,29 @@ final class AppState: ObservableObject {
         loginLinkCopied = true
     }
 
-    func addAccount(copyLink: Bool = false) {
+    /// 添加账号；给了 `email` 就是重新登录那个账号，登录页会预选它。
+    func addAccount(email: String? = nil, copyLink: Bool = false) {
         guard let config = GoogleConfig.load() else {
             errorMessage = OAuthError.missingConfig.errorDescription
             hasOAuthConfig = false
             return
         }
         cancelSignIn()
+        signInEmail = email
         isSigningIn = true
         errorMessage = nil
         signInTask = Task {
             defer {
                 if !Task.isCancelled {
                     signInTask = nil
+                    signInEmail = nil
                     isSigningIn = false
                     loginLinkCopied = false
                 }
             }
             do {
                 let result = try await OAuthClient(config: config).signIn(
+                    loginHint: email,
                     copyLink: copyLink ? self.copyLoginLink : nil
                 )
                 try Task.checkCancellation()
@@ -325,6 +332,8 @@ final class AppState: ObservableObject {
                 }
                 AccountStore.save(accounts)
                 selectDefaultInboxIfNeeded()
+                // 重新登录后立即补同步，不等下一轮定时器
+                if email != nil { requestSync(account: result.email) }
 
                 // 下载头像并缓存（成功后刷新头像视图）
                 if let picture = result.pictureURL {

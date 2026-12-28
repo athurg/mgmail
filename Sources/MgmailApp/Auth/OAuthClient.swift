@@ -12,6 +12,10 @@ enum OAuthError: LocalizedError {
     case stateMismatch
     case noCode
     case tokenExchangeFailed(String)
+    /// refresh token 已过期或被撤销，只有重新登录才能恢复。
+    case authorizationExpired
+    /// 重新登录时选了另一个账号。
+    case accountMismatch(expected: String, actual: String)
     case noRefreshToken
     case profileFailed(String)
 
@@ -27,6 +31,9 @@ enum OAuthError: LocalizedError {
         case .stateMismatch: return "安全校验失败（state 不匹配），请重试。"
         case .noCode: return "未收到授权码，请重试。"
         case .tokenExchangeFailed(let m): return "换取令牌失败：\(m)"
+        case .authorizationExpired: return "登录授权已失效，请重新登录该账号。"
+        case .accountMismatch(let expected, let actual):
+            return "你登录的是 \(actual)，不是要重新登录的 \(expected)。请重试并选择正确的账号。"
         case .noRefreshToken: return "未获得 refresh token。请在授权时确认勾选了全部权限。"
         case .profileFailed(let m): return "获取账户信息失败：\(m)"
         }
@@ -54,7 +61,9 @@ struct OAuthClient {
     let config: GoogleConfig
 
     /// 完整登录流程：起回环服务器 → 打开浏览器 → 收 code → 换 token → 取邮箱。
-    func signIn(copyLink: (@MainActor (URL) throws -> Void)? = nil) async throws -> SignInResult {
+    /// `loginHint` 是重新登录时的目标邮箱，Google 会据此预选账号；登录成别的账号则报错。
+    func signIn(loginHint: String? = nil,
+                copyLink: (@MainActor (URL) throws -> Void)? = nil) async throws -> SignInResult {
         let server = LoopbackServer()
         defer { server.stop() }
 
@@ -76,6 +85,9 @@ struct OAuthClient {
             .init(name: "access_type", value: "offline"),
             .init(name: "prompt", value: "consent"),
         ]
+        if let loginHint {
+            comps.queryItems?.append(.init(name: "login_hint", value: loginHint))
+        }
         guard let authURL = comps.url else {
             throw OAuthError.loopbackFailed("无法构造授权 URL")
         }
@@ -101,6 +113,9 @@ struct OAuthClient {
 
         // 取账户邮箱
         let email = try await fetchEmail(accessToken: token.accessToken)
+        if let loginHint, email.caseInsensitiveCompare(loginHint) != .orderedSame {
+            throw OAuthError.accountMismatch(expected: loginHint, actual: email)
+        }
         // 取头像与名称（需 profile scope；失败不影响登录）
         let userInfo = try? await fetchUserInfo(accessToken: token.accessToken)
 
@@ -140,7 +155,12 @@ struct OAuthClient {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
         ])
-        let token = try await performTokenRequest(request, account: account, title: "刷新访问令牌")
+        let token: TokenResponse
+        do {
+            token = try await performTokenRequest(request, account: account, title: "刷新访问令牌")
+        } catch OAuthError.tokenExchangeFailed(let body) where AuthStatus.isInvalidGrant(body) {
+            throw OAuthError.authorizationExpired
+        }
         return RefreshedToken(accessToken: token.accessToken, expiresAt: token.expiresAt)
     }
 

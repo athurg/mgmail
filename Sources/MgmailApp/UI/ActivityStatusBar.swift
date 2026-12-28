@@ -7,6 +7,8 @@ import SwiftUI
 /// 用户看到的就是一条来回闪的栏。
 struct ActivityStatusBar: View {
     @ObservedObject private var log = ActivityLog.shared
+    @ObservedObject private var authStatus = AuthStatus.shared
+    @EnvironmentObject private var appState: AppState
     @Environment(\.openWindow) private var openWindow
 
     /// 栏是否可见（比「有没有活动」滞后一点，见上面的注释）。
@@ -89,6 +91,12 @@ struct ActivityStatusBar: View {
             }
 
             Spacer(minLength: 8)
+
+            if log.running.isEmpty, let email = failure?.account, authStatus.needsSignIn(email) {
+                Button("重新登录") { appState.addAccount(email: email) }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
 
             Button("活动日志") { openWindow(id: ActivityWindow.id) }
                 .buttonStyle(.borderless)

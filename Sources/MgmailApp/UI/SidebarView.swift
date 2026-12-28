@@ -17,6 +17,7 @@ struct SidebarView: View {
     @EnvironmentObject private var mailStore: MailStore
     /// 各账号是否有网络请求在飞，用于在账号条目上显示忙碌指示。
     @ObservedObject private var activity = NetworkActivity.shared
+    @ObservedObject private var authStatus = AuthStatus.shared
     @State private var expandedLabels: Set<String> = LabelExpansionStore.load()
     /// 被折叠的账户卡片（默认展开，记录“已折叠”）。
     @State private var collapsedAccounts: Set<String> = LabelExpansionStore.loadCollapsed()
@@ -205,6 +206,16 @@ struct SidebarView: View {
                 headerTextHeights[account.id] = height
             }
             Spacer(minLength: 4)
+            if authStatus.needsSignIn(account.id) {
+                Button { appState.addAccount(email: account.email) } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                }
+                .buttonStyle(.borderless)
+                .help("登录授权已失效，点击重新登录")
+                .accessibilityLabel("重新登录 \(account.email)")
+            }
             // 该账号有请求在飞时转圈；空闲时留着同样大小的空位，转圈来去时文字不会跟着挪。
             ProgressView()
                 .controlSize(.small)
@@ -222,6 +233,7 @@ struct SidebarView: View {
         .help(account.email)
         .contextMenu {
             Button("获取新邮件") { refresh(account.id) }
+            Button("重新登录…") { appState.addAccount(email: account.email) }
             Divider()
             Button("新建标签…") {
                 appState.labelEditTarget = LabelEditTarget(accountID: account.id, label: nil)
