@@ -81,6 +81,15 @@ struct MgmailApp: App {
         // 不进「窗口 → 新建」菜单：这扇窗只能从某一封具体的邮件上开出来
         .commandsRemoved()
 
+        Window("过滤器", id: FilterWindow.id) {
+            FilterWindow()
+                .environmentObject(appState)
+                .frame(minWidth: 520, minHeight: 360)
+                .background(FollowMainScreen())
+        }
+        .defaultSize(width: 740, height: 520)
+        .commandsRemoved()
+
         // 网络活动日志（仿 Apple Mail 的「活动」窗口，⌘0）。单例窗口，不跟主窗口走。
         Window("活动", id: ActivityWindow.id) {
             ActivityLogView()
@@ -182,6 +191,7 @@ struct NewMailCommand: Commands {
 /// 和 Apple Mail 一个位置、一个快捷键。真正的同步在侧栏执行——菜单栏拿不到视图环境里的
 /// 标签库与邮件池，所以经 `AppState.requestSync` 转一手。
 struct GetMailCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var appState: AppState
 
     var body: some Commands {
@@ -195,6 +205,8 @@ struct GetMailCommands: Commands {
                 }
             }
             .disabled(appState.activeAccounts.isEmpty)
+            Divider()
+            Button("过滤器…") { openWindow(id: FilterWindow.id) }
         }
     }
 }

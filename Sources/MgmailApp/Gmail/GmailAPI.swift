@@ -20,6 +20,25 @@ struct GmailAPI {
     let account: String
     private let base = "https://gmail.googleapis.com/gmail/v1/users/me"
 
+    func listFilters() async throws -> [GmailFilter] {
+        let data = try await send(path: "/settings/filters")
+        do {
+            return try GmailFilter.decodeList(data)
+        } catch {
+            throw GmailError.decoding("过滤器列表格式异常，请刷新重试。")
+        }
+    }
+
+    func createFilter(_ rule: GmailFilter) async throws -> GmailFilter {
+        let data = try await send(path: "/settings/filters", method: "POST",
+                                  body: JSONEncoder().encode(rule))
+        return try decode(GmailFilter.self, data)
+    }
+
+    func deleteFilter(id: String) async throws {
+        _ = try await send(path: "/settings/filters/\(id)", method: "DELETE")
+    }
+
     // MARK: - 标签
 
     func listLabels() async throws -> [GmailLabel] {
@@ -277,7 +296,9 @@ struct GmailAPI {
                 }
 
                 // 限流 / 服务端抖动：退避后重试
-                if attempt < RetryPolicy.maxAttempts,
+                // 创建过滤器没有幂等键，响应不确定时交给用户刷新核对。
+                if !(method == "POST" && url.path.hasSuffix("/settings/filters")),
+                   attempt < RetryPolicy.maxAttempts,
                    RetryPolicy.shouldRetry(status: http.statusCode, body: data) {
                     attempt += 1
                     await ActivityLog.shared.retried(logToken)

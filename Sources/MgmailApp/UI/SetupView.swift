@@ -25,7 +25,7 @@ struct SetupView: View {
             VStack(alignment: .leading, spacing: 10) {
                 step(1, "打开 Google Cloud Console，新建一个项目（如 Mgmail）。")
                 step(2, "在「API 和服务」中启用 Gmail API。")
-                step(3, "配置 OAuth 同意屏幕：User Type 选 External，添加 scope gmail.modify，并把你的 Gmail 地址加入 Test users。")
+                step(3, "配置 OAuth 同意屏幕：User Type 选 External，添加 gmail.modify 和 gmail.settings.filters，并把你的 Gmail 地址加入 Test users。")
                 step(4, "创建凭据 → OAuth 客户端 ID → 应用类型选「桌面应用」，下载 JSON。")
                 step(5, "把下载的 JSON 重命名为 oauth_client.json，放到下面的目录：")
             }

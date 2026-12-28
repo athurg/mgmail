@@ -33,6 +33,13 @@ struct ActivityDescriptor: Sendable {
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
 
         switch segments.first {
+        case "settings" where segments.dropFirst().first == "filters":
+            switch method {
+            case "POST": return .init(kind: .other, title: "新建过滤器")
+            case "DELETE": return .init(kind: .other, title: "删除过滤器")
+            default: return .init(kind: .other, title: "获取过滤器列表")
+            }
+
         case "labels":
             if segments.count == 1 {
                 return .init(kind: .label, title: method == "POST" ? "新建标签" : "获取标签列表")

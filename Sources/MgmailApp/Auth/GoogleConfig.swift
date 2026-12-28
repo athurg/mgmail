@@ -21,6 +21,7 @@ struct GoogleConfig {
     /// `openid`/`profile` 用于拉取账号头像与名称（userinfo 接口）。
     static let scopes = [
         "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.settings.filters",
         "openid",
         "profile",
     ]

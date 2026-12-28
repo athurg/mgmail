@@ -170,7 +170,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 
 1. https://console.cloud.google.com/ → 新建项目。
 2. 「API 和服务」→ 启用 **Gmail API**。
-3. 「OAuth 同意屏幕」：User Type 选 **External**；scope 添加 `https://www.googleapis.com/auth/gmail.modify`；把你的 Gmail 地址加入 **Test users**。
+3. 「OAuth 同意屏幕」：User Type 选 **External**；scope 添加 `https://www.googleapis.com/auth/gmail.modify` 和 `https://www.googleapis.com/auth/gmail.settings.filters`；把你的 Gmail 地址加入 **Test users**。
 4. 「凭据」→ 创建 OAuth 客户端 ID → 应用类型 **桌面应用** → 下载 JSON。
 5. 把 JSON 重命名为 `oauth_client.json`，放到：
    `~/Library/Application Support/Mgmail/oauth_client.json`
@@ -201,6 +201,18 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 - 新邮件通知：系统横幅 + Dock 未读角标，可按账号和邮件类别筛
 - 自动更新：从 GitHub Release 比对版本，一键下载、替换、重启；正式版 / 开发版两个渠道
 
+## Gmail 过滤器
+
+从菜单栏打开「邮箱 → 过滤器…」，选择邮箱后可以查看、新建、编辑和删除 Gmail 服务器上的规则。
+旧账号可直接查看。首次写入前，在「设置 → 账号」重新登录对应邮箱并授予
+`gmail.settings.filters` 权限。使用自己的 OAuth 客户端时，也要在 Google Cloud 中添加此权限。
+
+多个条件需要同时满足。「包含」和「排除」支持 Gmail 搜索语法，例如 `filename:pdf`。
+转发地址需要预先在 Gmail 中验证。规则只处理新邮件，关闭 Mgmail 后仍然生效。
+
+Gmail 没有原地修改接口。编辑时先创建新规则，再删除旧规则，两条规则可能短暂同时生效。
+如果已达到规则数量上限，新建会失败，旧规则保留。若提示删除失败，请刷新并核对两条规则后再处理。
+
 ## 写邮件
 
 每封信一个独立窗口，可以同时开几封。发件人默认取当前在看的那个账号，多账户时能改。
@@ -222,6 +234,7 @@ GitHub Release 出的包内置了 OAuth 客户端，装好直接「添加账户�
 ```bash
 Scripts/check_mime.sh       # 报文拼装
 Scripts/check_mailbox.sh    # 邮箱归属判断
+Scripts/check_filters.sh    # 过滤器字段与替换失败处理（离线）
 Scripts/check_search.sh     # 本地搜索的解析与匹配
 Scripts/check_rawsource.sh  # 邮件原文的拆解
 Scripts/check_settings.sh   # settings.json 的读取与从 UserDefaults 搬家
