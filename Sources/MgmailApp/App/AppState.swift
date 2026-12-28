@@ -264,6 +264,13 @@ final class AppState: ObservableObject {
         AccountStore.save(accounts)
     }
 
+    /// 更新账户的图标文字；传 nil 恢复默认图标（Google 头像或首字母）。
+    func setIconText(_ text: String?, for id: String) {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        accounts[idx].iconText = text
+        AccountStore.save(accounts)
+    }
+
     /// 重新检测 OAuth 配置文件（用户放好文件后调用）。
     func refreshConfigStatus() {
         hasOAuthConfig = GoogleConfig.load() != nil
@@ -455,7 +462,8 @@ extension AppState {
         }
         let previous = TokenStore.refreshToken(for: email)
         let account = Account(email: email, displayName: entry.displayName, note: entry.note,
-                              colorHex: entry.colorHex)
+                              colorHex: entry.colorHex,
+                              iconText: entry.iconText.flatMap(TextIcon.normalized))
         do {
             try TokenStore.saveRefreshToken(entry.refreshToken, for: email)
             guard AccountStore.save(accounts + [account], requirePersistence: true) else {

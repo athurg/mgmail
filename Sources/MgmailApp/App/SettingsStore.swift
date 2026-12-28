@@ -79,13 +79,14 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
-/// 账户元数据（邮箱 + 显示名 + 备注 + 头像 URL + 代表色）。refresh token 不在这里，见 `TokenStore`。
+/// 账户元数据（邮箱 + 显示名 + 备注 + 头像 URL + 代表色 + 图标文字）。refresh token 不在这里，见 `TokenStore`。
 struct StoredAccount: Codable, Equatable {
     let email: String
     let displayName: String
     var note: String?
     var avatarURL: String?
     var colorHex: String?
+    var iconText: String?
 }
 
 /// `settings.json` 的读写。读多写少：同步管线、通知、更新检查随时来读，

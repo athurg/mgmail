@@ -13,6 +13,8 @@ struct Account: Identifiable, Hashable {
     /// 用户选的代表色（`#rrggbb`，可空）。用于没有头像时的首字母底色。
     /// 没选时用 `avatarColor` 从 email 推导的那个色。
     var colorHex: String?
+    /// 用户自定义的图标文字（可空）。设了就用文字图标，盖过 Google 头像。
+    var iconText: String?
 
     /// 账号代表色：用户选了就用用户的，没选就由 email 稳定推导。
     ///

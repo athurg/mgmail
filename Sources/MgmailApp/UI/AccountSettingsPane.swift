@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 设置窗口的「账号」页：改显示名、加备注、选分组和代表色、移除账号、添加账号。
+/// 设置窗口的「账号」页：改显示名和图标、加备注、选分组和代表色、移除账号、添加账号。
 struct AccountSettingsPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var mailStore: MailStore
@@ -93,10 +93,28 @@ private struct AccountRow: View {
     var onRemove: () -> Void
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var authStatus = AuthStatus.shared
+    @State private var editingIcon = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            AccountAvatar(account: account, size: 36, reloadToken: appState.avatarReloadToken)
+            Button { editingIcon = true } label: {
+                AccountAvatar(account: account, size: 36, reloadToken: appState.avatarReloadToken)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "pencil.circle.fill")
+                            .font(.system(size: 14))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor)
+                            .offset(x: 3, y: 3)
+                    }
+            }
+            .buttonStyle(.plain)
+            .help("编辑图标")
+            .accessibilityLabel("编辑图标")
+            .popover(isPresented: $editingIcon, arrowEdge: .bottom) {
+                AccountIconEditor(account: account, reloadToken: appState.avatarReloadToken) {
+                    appState.setIconText($0, for: account.id)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(account.email).font(.callout).foregroundStyle(.secondary)

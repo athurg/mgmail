@@ -114,7 +114,8 @@ struct AccountTransferSheet: View {
                         throw AccountArchive.Failure.missing(account.email)
                     }
                     return AccountArchive.Entry(email: account.email, refreshToken: token,
-                        displayName: account.displayName, note: account.note, colorHex: account.colorHex)
+                        displayName: account.displayName, note: account.note, colorHex: account.colorHex,
+                        iconText: account.iconText)
                 }
                 let panel = NSSavePanel()
                 panel.nameFieldStringValue = "Mgmail-accounts.mgmail"

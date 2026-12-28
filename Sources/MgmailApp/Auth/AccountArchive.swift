@@ -13,6 +13,8 @@ struct AccountArchive: Codable {
         let displayName: String
         let note: String
         let colorHex: String?
+        /// 后加的字段：旧文件里没有，读出来是 nil。
+        var iconText: String?
     }
 
     enum Failure: LocalizedError {

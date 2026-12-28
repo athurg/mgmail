@@ -58,7 +58,7 @@ enum AvatarStore {
     }
 }
 
-/// 账号头像视图：有缓存图显示圆形头像，否则回退彩色首字母圈。
+/// 账号头像视图：设了图标文字就画文字图标；否则有缓存图显示圆形头像，否则回退彩色首字母圈。
 struct AccountAvatar: View {
     let account: Account
     var size: CGFloat = 16
@@ -69,18 +69,14 @@ struct AccountAvatar: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let text = account.iconText {
+                TextIcon(text: text, color: account.avatarColor, size: size)
+            } else if let image {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
             } else {
-                Circle()
-                    .fill(account.avatarColor)
-                    .overlay(
-                        Text(account.initial)
-                            .font(.system(size: size * 0.55, weight: .bold))
-                            .foregroundStyle(.white)
-                    )
+                TextIcon(text: account.initial, color: account.avatarColor, size: size)
             }
         }
         .frame(width: size, height: size)

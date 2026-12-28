@@ -7,7 +7,7 @@ enum AccountArchiveCheck {
         defer { try? FileManager.default.removeItem(at: url) }
         let entries = ["one", "two", "three"].map {
             AccountArchive.Entry(email: "\($0)@example.org", refreshToken: "fake-token-\($0)",
-                                 displayName: $0, note: "测试", colorHex: nil)
+                                 displayName: $0, note: "测试", colorHex: nil, iconText: $0 == "one" ? "工作" : nil)
         }
         let archive = AccountArchive(clientID: "demo", accounts: entries)
         let password = "测试迁移密码-123456"
@@ -20,6 +20,7 @@ enum AccountArchiveCheck {
         precondition(decoded.accounts.map(\.email) == entries.map(\.email))
         precondition(decoded.accounts.map(\.refreshToken) == entries.map(\.refreshToken))
         precondition(decoded.accounts.map(\.note) == entries.map(\.note))
+        precondition(decoded.accounts.map(\.iconText) == ["工作", nil, nil])
 
         func reject(_ input: Data, _ pass: String) throws {
             try input.write(to: url)

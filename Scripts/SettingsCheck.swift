@@ -55,7 +55,7 @@ struct SettingsCheck {
 
         // 写出去再读回来一字不差
         var full = AppSettings()
-        full.accounts = [StoredAccount(email: "a@x.com", displayName: "甲", note: "工作", avatarURL: "https://x/a.png", colorHex: "#ff3b30")]
+        full.accounts = [StoredAccount(email: "a@x.com", displayName: "甲", note: "工作", avatarURL: "https://x/a.png", colorHex: "#ff3b30", iconText: "工作")]
         full.profiles = [Profile(id: "p1", name: "工作", colorIndex: 2, memberEmails: ["a@x.com"])]
         full.currentProfileID = "p1"
         full.display.conversationView = true
