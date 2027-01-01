@@ -2,7 +2,7 @@ import SwiftUI
 
 /// 一串会话（或一封邮件）的正文与工具栏。
 ///
-/// 主窗口右栏和双击弹出的独立窗口用的是同一个它：两边看到的正文、展开折叠、
+/// 主窗口右栏和双击弹出的独立窗口用的是同一个它：两边看到的正文、
 /// 回复转发、标签面板都必须一模一样，抄两份迟早会长歪。
 ///
 /// 两边唯一的差别是删除该怎么收场——主窗口要把行从列表里拿掉并自动选中下一封，
@@ -25,11 +25,6 @@ struct ThreadDetailPane: View {
     @State private var exportBodyWidth: CGFloat = 640
     @State private var translatedSubjects = MessageSubjectTranslations.defaultValue
     private let cardInset: CGFloat = 16
-    /// 当前展开的邮件 id 集合（会话里其余邮件折叠）。
-    @State private var expanded: Set<String> = []
-    /// 上次据以计算默认展开的消息 id 集合；用于避免联网刷新后重复重置、覆盖用户手动展开。
-    @State private var expansionBasis: Set<String> = []
-
     var body: some View {
         VStack(spacing: 0) {
             if pinnedHeader, !model.messages.isEmpty {
@@ -55,8 +50,6 @@ struct ThreadDetailPane: View {
         .alert("操作失败", isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(actionError ?? "") }
-        // 会话换了、或者同步给这串会话添了新回复，都在这儿重新定默认展开。
-        .onChange(of: model.messages.map(\.id), initial: true) { _, _ in applyDefaultExpansion() }
         .onPreferenceChange(MessageSubjectTranslations.self) { translatedSubjects = $0 }
     }
 
@@ -67,11 +60,9 @@ struct ThreadDetailPane: View {
     /// 面板头：主题在左，操作按钮在右，不随正文滚动。
     private var panelHeader: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: displayedSubject)
+            CopyableSubject(subject: displayedSubject)
                 .font(.headline)
                 .lineLimit(2)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
             if model.messages.count == 1, let message = model.messages.first {
                 Button { export(message) } label: {
                     Image(systemName: "camera")
@@ -163,10 +154,8 @@ struct ThreadDetailPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 // 面板头已经写了主题的，正文里不再重复一遍
                 if !pinnedHeader {
-                    Text(verbatim: displayedSubject)
+                    CopyableSubject(subject: displayedSubject)
                         .font(.title2).bold()
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding([.horizontal, .top])
                 }
 
@@ -175,12 +164,10 @@ struct ThreadDetailPane: View {
                         message: message,
                         account: model.account ?? "",
                         threadSubject: model.subject,
-                        isExpanded: expanded.contains(message.id),
                         isUnread: model.isUnread(message.id),
                         isGroupPreview: group != nil,
                         showsExportButton: !pinnedHeader || model.messages.count > 1,
-                        onExport: { export(message) },
-                        onToggle: { toggle(message.id) }
+                        onExport: { export(message) }
                     )
                     .padding(.horizontal, cardInset)
                 }
@@ -212,26 +199,6 @@ struct ThreadDetailPane: View {
                 actionError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         }
-    }
-
-    /// 切换单封邮件的展开/折叠。正文早就在手里了，纯本地。
-    private func toggle(_ id: String) {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
-        }
-    }
-
-    /// 会话加载后设定默认展开：多封时展开未读邮件；若全已读，只展开最新一封；单封则直接展开。
-    /// 仅当消息 id 集合相较上次发生变化时才重新计算，避免覆盖用户已手动调整的展开状态。
-    private func applyDefaultExpansion() {
-        let msgs = model.messages
-        guard !msgs.isEmpty else { expanded = []; expansionBasis = []; return }
-        let ids = Set(msgs.map(\.id))
-        guard ids != expansionBasis else { return }
-        expansionBasis = ids
-        if msgs.count == 1 { expanded = [msgs[0].id]; return }
-        let unread = msgs.filter { model.isUnread($0.id) }.map(\.id)
-        expanded = unread.isEmpty ? Set([msgs.last!.id]) : Set(unread)
     }
 }
 

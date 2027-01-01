@@ -236,55 +236,44 @@ struct MessageBodySection: View {
     }
 }
 
-/// 单封邮件卡片：可折叠。折叠时只显示头部摘要；展开时显示正文（WKWebView）与附件。
+/// 单封邮件卡片，始终显示信头、正文和附件。
 struct MessageCard: View {
     static let bodyInset: CGFloat = 12
 
     let message: RenderedMessage
     let account: String
     let threadSubject: String
-    let isExpanded: Bool
     /// 未读状态来自池子，不存在卡片自己身上。
     let isUnread: Bool
     var isGroupPreview = false
     let showsExportButton: Bool
     let onExport: () -> Void
-    let onToggle: () -> Void
 
     @Environment(\.openWindow) private var openWindow
-    /// 收件人那几行是不是摊开了。默认只给一行，见 `recipients`。
-    @State private var showAllRecipients = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if isExpanded {
-                Divider().padding(.horizontal, 12)
-                MessageBodySection(message: message, account: account, threadSubject: threadSubject)
-                    .padding(Self.bodyInset)
-            }
+            Divider().padding(.horizontal, 12)
+            MessageBodySection(message: message, account: account, threadSubject: threadSubject)
+                .padding(Self.bodyInset)
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .textBackgroundColor)))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(isExpanded ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08),
+                .stroke(Color.accentColor.opacity(0.35),
                         lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
-    /// 头部：始终显示，点击切换展开/折叠。
-    ///
-    /// 内边距包在 `summary` 身上而不是外层，避免卡片头四周 12pt 变成点不动的死区；
-    /// 相机按钮独立占右侧，点击它不会顺带把卡片折起来。
     private var header: some View {
         HStack(alignment: .top, spacing: 0) {
             summary
                 .padding(.vertical, 12)
                 .padding(.leading, 12)
                 .padding(.trailing, showsExportButton ? 6 : 12)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onToggle)
+                .textSelection(.enabled)
             if showsExportButton {
                 Button(action: onExport) {
                     Image(systemName: "camera")
@@ -299,6 +288,8 @@ struct MessageCard: View {
         }
         .contentShape(Rectangle())
         .contextMenu {
+            MessageHeaderCopyActions(message: message)
+            Divider()
             Button("长截图…", action: onExport)
             if !isGroupPreview {
                 Button("查看原始邮件") {
@@ -318,50 +309,23 @@ struct MessageCard: View {
                         Circle().fill(Color.accentColor).frame(width: 7, height: 7)
                     }
                     Text(message.fromName).fontWeight(.semibold)
-                    if isExpanded && message.hasDistinctSenderAddress {
+                        .headerCopy(message.fromName, label: message.hasDistinctSenderAddress ? "复制发件人姓名" : "复制发件人邮箱")
+                    if message.hasDistinctSenderAddress {
                         Text(message.fromEmail).font(.caption).foregroundStyle(.secondary)
+                            .headerCopy(message.fromEmail, label: "复制发件人邮箱")
                     }
                     Spacer()
                     Text(message.dateText).font(.caption).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                        .headerCopy(message.dateText, label: "复制时间")
                 }
-                if isExpanded {
-                    recipients
-                } else {
-                    Text(message.snippet ?? "")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1)
+                ForEach(message.recipientFields) { field in
+                    HStack(alignment: .top, spacing: 4) {
+                        Text(field.label).fixedSize()
+                        RecipientAddresses(field: field)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }
-    }
-
-    /// 收件人 / 抄送 / 密送。哪几行有内容由 `RenderedMessage.recipientFields` 定，
-    /// 没有抄送的信就不会多出一行空头衔。
-    ///
-    /// 默认每行只给一行高度：一封信抄送十几个人是常事，全摊开会把正文顶到看不见。
-    /// 点一下摊开、再点收起——手势挂在这一块自己身上，里层先接住，
-    /// 所以点在收件人上不会顺带把整张卡片折起来。
-    @ViewBuilder
-    private var recipients: some View {
-        let fields = message.recipientFields
-        if !fields.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(fields) { field in
-                    Text("\(field.label)：\(field.value)")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(showAllRecipients ? nil : 1)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.15)) { showAllRecipients.toggle() }
-            }
-            .help(showAllRecipients ? "点按收起收件人" : "点按显示完整的收件人")
         }
     }
 

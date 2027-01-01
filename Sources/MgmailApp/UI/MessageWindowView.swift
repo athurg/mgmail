@@ -209,11 +209,9 @@ struct MessageWindowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 // 主题贴着安全区顶上排。工具栏那条高度是系统留的，内容本来就从它下面开始，
                 // 这里不用再往下推，也不用给左边的三个圆点让位。
-                Text(verbatim: displayedSubject)
+                CopyableSubject(subject: displayedSubject)
                     .font(.headline)
                     .lineLimit(2)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
@@ -242,11 +240,14 @@ struct MessageWindowView: View {
                 Text("发件人").foregroundStyle(.tertiary)
                 HStack(spacing: 6) {
                     Text(message.fromName).fontWeight(.semibold)
+                        .headerCopy(message.fromName, label: message.hasDistinctSenderAddress ? "复制发件人姓名" : "复制发件人邮箱")
                     if message.hasDistinctSenderAddress {
                         Text(message.fromEmail).foregroundStyle(.secondary).lineLimit(1)
+                            .headerCopy(message.fromEmail, label: "复制发件人邮箱")
                     }
                     Spacer(minLength: 8)
                     Text(message.dateText).foregroundStyle(.secondary)
+                        .headerCopy(message.dateText, label: "复制时间")
                     if model.messages.count > 1 {
                         Button { export(message) } label: {
                             Image(systemName: "camera")
@@ -259,11 +260,11 @@ struct MessageWindowView: View {
                 }
             }
             // 收件人、抄送、密送——有内容的才有这一行，规则见 `RenderedMessage.recipientFields`。
-            // 这扇窗是专门钉着一封信看的，抄送名单值得摊开，但也不能占掉半屏，所以封到三行。
             ForEach(message.recipientFields) { field in
                 GridRow {
                     Text(field.label).foregroundStyle(.tertiary)
-                    Text(field.value).foregroundStyle(.secondary).lineLimit(3)
+                    RecipientAddresses(field: field)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -278,6 +279,8 @@ struct MessageWindowView: View {
         .contentShape(Rectangle())
         // 和右栏卡片一样，原文入口挂在这封信自己的信头上
         .contextMenu {
+            MessageHeaderCopyActions(message: message)
+            Divider()
             Button("长截图…") { export(message) }
             Button("查看原始邮件") {
                 openWindow(id: RawSourceWindow.id,
