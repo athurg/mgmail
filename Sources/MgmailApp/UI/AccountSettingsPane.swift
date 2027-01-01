@@ -7,20 +7,84 @@ struct AccountSettingsPane: View {
     @State private var transfer: AccountTransfer?
     @State private var pendingRemoval: Account?
 
+    @State private var selection: String?
+    @ObservedObject private var authStatus = AuthStatus.shared
+
+    private var sections: [AccountSection] {
+        let grouped = Dictionary(grouping: appState.accounts) { appState.profileID(ofAccount: $0.email) }
+        return (appState.profiles.map { Optional($0) } + [nil]).compactMap { profile in
+            guard let members = grouped[profile?.id] else { return nil }
+            return AccountSection(id: profile?.id, title: profile?.name ?? "未分组", members: members)
+        }
+    }
+
+    private var accountBrowser: some View {
+        let groups = sections
+        let ids = groups.flatMap { $0.members.map(\.id) }
+        return HStack(spacing: 0) {
+            List(selection: $selection) {
+                ForEach(groups) { group in
+                    Section(group.title) {
+                        ForEach(group.members) { account in
+                            let name = account.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let note = account.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                            HStack(spacing: 6) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(name.isEmpty ? account.email : name)
+                                        .font(.callout.weight(.medium))
+                                        .truncationMode(name.isEmpty ? .middle : .tail)
+                                    if !note.isEmpty {
+                                        Text(note)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if authStatus.needsSignIn(account.email) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                        .help("登录授权已失效")
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .help(account.email)
+                            .tag(account.id)
+                        }
+                        .onMove { offsets, destination in
+                            appState.moveAccounts(in: group.id, from: offsets, to: destination)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .environment(\.defaultMinListRowHeight, 24)
+            .frame(width: 262)
+            .help("在同一分组内拖动账号可调整顺序")
+            Divider()
+            ScrollView {
+                if let account = appState.accounts.first(where: { $0.id == selection }) {
+                    AccountEditor(account: account) { pendingRemoval = account }
+                        .id(account.id)
+                        .padding(20)
+                } else {
+                    Text("选择左侧账号以编辑").foregroundStyle(.secondary).padding()
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .onChange(of: ids, initial: true) { _, updated in
+            if !updated.contains(where: { $0 == selection }) { selection = updated.first }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if appState.accounts.isEmpty {
                 ContentUnavailableView("暂无账号", systemImage: "person.crop.circle.badge.plus")
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach(appState.accounts) { account in
-                            AccountRow(account: account) { pendingRemoval = account }
-                        }
-                    }
-                }
-                .frame(maxHeight: .infinity)
+                accountBrowser
             }
 
             Divider()
@@ -87,8 +151,13 @@ struct AccountSettingsPane: View {
     }
 }
 
-/// 单个账号的可编辑行。
-private struct AccountRow: View {
+private struct AccountSection: Identifiable {
+    let id: String?
+    let title: String
+    let members: [Account]
+}
+
+private struct AccountEditor: View {
     let account: Account
     var onRemove: () -> Void
     @EnvironmentObject private var appState: AppState
@@ -96,38 +165,35 @@ private struct AccountRow: View {
     @State private var editingIcon = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Button { editingIcon = true } label: {
-                AccountAvatar(account: account, size: 36, reloadToken: appState.avatarReloadToken)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "pencil.circle.fill")
-                            .font(.system(size: 14))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color.accentColor)
-                            .offset(x: 3, y: 3)
-                    }
-            }
-            .buttonStyle(.plain)
-            .help("编辑图标")
-            .accessibilityLabel("编辑图标")
-            .popover(isPresented: $editingIcon, arrowEdge: .bottom) {
-                AccountIconEditor(account: account, reloadToken: appState.avatarReloadToken) {
-                    appState.setIconText($0, for: account.id)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Button { editingIcon = true } label: {
+                    AccountAvatar(account: account, size: 44, reloadToken: appState.avatarReloadToken)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "pencil.circle.fill")
+                                .font(.system(size: 14))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Color.accentColor)
+                                .offset(x: 3, y: 3)
+                        }
                 }
-            }
+                .buttonStyle(.plain)
+                .help("编辑图标")
+                .accessibilityLabel("编辑图标")
+                .popover(isPresented: $editingIcon, arrowEdge: .bottom) {
+                    AccountIconEditor(account: account, reloadToken: appState.avatarReloadToken) {
+                        appState.setIconText($0, for: account.id)
+                    }
+                }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(account.email).font(.callout).foregroundStyle(.secondary)
-                if authStatus.needsSignIn(account.email) {
-                    HStack(spacing: 8) {
-                        Label("登录授权已失效", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Button("重新登录") { appState.addAccount(email: account.email) }
-                            .controlSize(.small)
-                            .disabled(!appState.hasOAuthConfig)
-                    }
-                }
+                Text(account.email).font(.headline).textSelection(.enabled)
+            }
+            if authStatus.needsSignIn(account.email) {
+                Label("登录授权已失效，请重新登录", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     Text("显示名").font(.caption).foregroundStyle(.secondary).frame(width: 42, alignment: .leading)
                     TextField("显示名", text: Binding(
@@ -158,7 +224,7 @@ private struct AccountRow: View {
                     .labelsHidden()
                     .disabled(appState.profiles.isEmpty)
                     if appState.profiles.isEmpty {
-                        Text("点击左栏顶部的 ＋ 新建分组")
+                        Text("在主窗口左栏顶部点击 ＋ 新建分组")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -168,22 +234,14 @@ private struct AccountRow: View {
                 }
             }
 
-            VStack(spacing: 8) {
-                Button { appState.addAccount(email: account.email) } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .help("重新登录（更新头像/授权）")
-
-                Button(role: .destructive) { onRemove() } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("移除账号")
+            Divider()
+            HStack {
+                Button("重新登录") { appState.addAccount(email: account.email) }
+                    .disabled(!appState.hasOAuthConfig)
+                Spacer()
+                Button("移除账号…", role: .destructive, action: onRemove)
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
     }
 
     /// 代表色：第一格是「自动」（按邮箱推导的色，带 A 字），后面是一排系统色。

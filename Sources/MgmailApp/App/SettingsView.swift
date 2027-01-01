@@ -112,7 +112,8 @@ struct SettingsView: View {
                 .tabItem { Label("更新", systemImage: "arrow.down.circle") }
                 .tag(SettingsTab.updates.rawValue)
         }
-        .frame(width: 500, height: 420)
+        .frame(width: selectedTab == SettingsTab.accounts.rawValue ? 760 : 500,
+               height: selectedTab == SettingsTab.accounts.rawValue ? 590 : 420)
         // 开在主窗口所在的那块屏上，别落到另一台显示器上让人找不着
         .background(FollowMainScreen())
     }

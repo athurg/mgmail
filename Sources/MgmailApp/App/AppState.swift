@@ -232,6 +232,21 @@ final class AppState: ObservableObject {
         setCurrentProfile(currentProfileID)
     }
 
+    /// 用分区内的偏移量排序，只回填本组占用的位置，保持其他组的顺序。
+    func moveAccounts(in profileID: String?, from offsets: IndexSet, to destination: Int) {
+        let slots = accounts.indices.filter { self.profileID(ofAccount: accounts[$0].email) == profileID }
+        var members = slots.map { accounts[$0] }
+        guard offsets.isSubset(of: IndexSet(members.indices)),
+              (0...members.count).contains(destination) else { return }
+        members.move(fromOffsets: offsets, toOffset: destination)
+        var reordered = accounts
+        for (index, account) in zip(slots, members) {
+            reordered[index] = account
+        }
+        accounts = reordered
+        AccountStore.save(accounts)
+    }
+
     /// 查询某账号当前所属分组 id（未分组返回 nil）。
     func profileID(ofAccount email: String) -> String? {
         profiles.first { $0.memberEmails.contains(email) }?.id
