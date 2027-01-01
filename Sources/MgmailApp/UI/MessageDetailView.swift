@@ -318,7 +318,7 @@ struct MessageCard: View {
                         Circle().fill(Color.accentColor).frame(width: 7, height: 7)
                     }
                     Text(message.fromName).fontWeight(.semibold)
-                    if isExpanded {
+                    if isExpanded && message.hasDistinctSenderAddress {
                         Text(message.fromEmail).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()

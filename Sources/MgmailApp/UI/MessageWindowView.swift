@@ -242,7 +242,9 @@ struct MessageWindowView: View {
                 Text("发件人").foregroundStyle(.tertiary)
                 HStack(spacing: 6) {
                     Text(message.fromName).fontWeight(.semibold)
-                    Text(message.fromEmail).foregroundStyle(.secondary).lineLimit(1)
+                    if message.hasDistinctSenderAddress {
+                        Text(message.fromEmail).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     Text(message.dateText).foregroundStyle(.secondary)
                     if model.messages.count > 1 {

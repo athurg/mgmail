@@ -323,20 +323,26 @@ struct MessageWebView: NSViewRepresentable {
             disableInternalScrollElasticity(webView)
             // 脚本万一没跑起来（正文里有东西把它顶掉了），这儿自己量一次兜底。
             webView.evaluateJavaScript(Self.measureJS) { result, _ in
-                guard let pair = result as? [Any],
-                      let h = (pair.first as? NSNumber)?.doubleValue else { return }
-                let overflowX = (pair.count > 1 ? pair[1] as? NSNumber : nil)?.boolValue ?? false
-                Task { @MainActor in
-                    (webView as? PassthroughWebView)?.hasHorizontalOverflow = overflowX
-                    self.apply(max(CGFloat(h), 40))
-                }
+                guard self.navigation === navigation, webView.navigationDelegate === self,
+                      let payload = result as? [String: Any],
+                      let h = (payload["height"] as? NSNumber)?.doubleValue else { return }
+                (webView as? PassthroughWebView)?.hasHorizontalOverflow =
+                    (payload["overflowX"] as? NSNumber)?.boolValue ?? false
+                self.apply(max(CGFloat(h), 40))
             }
         }
 
-        /// 量正文尺寸：[内容高度, 是否横向溢出]。留 1px 余量，避开子像素带来的假溢出。
+        /// 首段上边距可能与 body 折叠，scrollHeight 不含正文起点到页面顶部的距离。
+        /// 用文档坐标计算底边，避免用视口高度作下限，窗口变宽时正文仍能缩短。
         private static let measureJS = """
-        [document.body.scrollHeight,
-         document.documentElement.scrollWidth > document.documentElement.clientWidth + 1]
+        (function () {
+          var body = document.body, doc = document.documentElement;
+          var rect = body.getBoundingClientRect();
+          return {
+            height: Math.ceil(window.scrollY + Math.max(rect.bottom, rect.top + body.scrollHeight)),
+            overflowX: doc.scrollWidth > doc.clientWidth + 1
+          };
+        })()
         """
 
         /// 递归找到 WKWebView 内部的 NSScrollView 并关闭其弹性滚动。
@@ -384,12 +390,7 @@ struct MessageWebView: NSViewRepresentable {
             <script>
             (function () {
               function report() {
-                var doc = document.documentElement;
-                window.webkit.messageHandlers.heightChanged.postMessage({
-                  height: Math.ceil(document.body.scrollHeight),
-                  // 留 1px 余量，避开子像素带来的假溢出
-                  overflowX: doc.scrollWidth > doc.clientWidth + 1
-                });
+                window.webkit.messageHandlers.heightChanged.postMessage(\(measureJS));
               }
               // 内容尺寸变化（图片加载、字体就绪、窗口宽度变动）时都重新上报。
               // 窗口变窄会让原本放得下的正文溢出，横滚要跟着开；变宽则反过来。

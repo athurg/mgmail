@@ -7,6 +7,11 @@ struct RenderedMessage: Codable, Identifiable {
     let id: String
     let fromName: String
     let fromEmail: String
+    // 无姓名时解析器会用邮箱作显示名，信头只需展示一次。
+    var hasDistinctSenderAddress: Bool {
+        !fromEmail.isEmpty && fromName.caseInsensitiveCompare(fromEmail) != .orderedSame
+    }
+
     let to: String
     /// 抄送。可选以兼容旧缓存解码（旧缓存另有版本号挡着，见 `CachedThread`）。
     let cc: String?
